@@ -94,7 +94,7 @@ export class Net {
     return this.gameState.get()
   }
   update(next: (g: Game) => Game) {
-    return this.gameState.set(g => (g ? next(g) : g))
+    return this.gameState.set(g => (g ? {...next(g), rev: (g.rev ?? 0) + 1} : g))
   }
   create(g: Game) {
     return this.gameState.set(g)

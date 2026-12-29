@@ -114,6 +114,21 @@ const play = async (code: string, name: string, creating: boolean) => {
   if (saved.votes) await net.setVotes(votes)
   if (creating) await net.create(G.newGame(net.me, pickPrompts(DEFAULT_PROMPTS), DEFAULT_MINUTES))
   const joinedAt = Date.now()
+  /** Newest version of the game this browser knows, including the one saved before a reload. */
+  let newest: G.Game | null = saved.game ? {...saved.game, rev: saved.game.rev ?? 0} : null
+  let restoring = false
+  /**
+   * The game lives only in the players' browsers. If a host reloads while alone, nobody else
+   * has it, so the host puts the saved copy back; the same if an old copy overtakes a newer one.
+   */
+  const restore = () => {
+    const g = net.game
+    if (g && (!newest || (g.rev ?? 0) >= newest.rev)) newest = {...g, rev: g.rev ?? 0}
+    else if (!restoring && newest?.host === net.me && (g || Date.now() - joinedAt > 4000)) {
+      restoring = true
+      void attempt(() => net.create(newest!)).finally(() => (restoring = false))
+    }
+  }
 
   // Layout: the stage stays in place so Street View is never reloaded by an update.
   const side = h('aside', {})
@@ -214,14 +229,19 @@ const play = async (code: string, name: string, creating: boolean) => {
 
   const renderSide = (g: G.Game | null) => {
     const online = net.onlineIds()
-    const deps = [g, online, [...net.names], [...net.finds], shot.ready(), busy, Date.now() - joinedAt > 8000]
+    const deps = [g, online, [...net.names], [...net.finds], shot.ready(), busy, Date.now() - joinedAt > 10_000]
     if (!g) {
       const alone = online.length < 2
       sideView(deps, () => [
         sign(APP_NAME),
         h('p', {}, alone ? 'Looking for your friends… Keep this tab open.' : 'Connected. Loading the game…'),
-        alone && Date.now() - joinedAt > 8000 && !!saved.game &&
-          h('div', {className: 'note'}, h('p', {}, 'Nobody is here right now.'), h('button', {onclick: () => attempt(() => net.create({...saved.game!, host: net.me}))}, 'Continue the saved game')),
+        Date.now() - joinedAt > 10_000 &&
+          h(
+            'div',
+            {className: 'note'},
+            h('p', {}, alone ? 'Nobody is here right now. You can wait, or host the game yourself.' : 'The host does not seem to be here. Wait for them, or host the game yourself.'),
+            h('button', {onclick: () => attempt(() => net.create({...(newest ?? G.newGame(net.me, pickPrompts(DEFAULT_PROMPTS), DEFAULT_MINUTES)), host: net.me}))}, newest ? 'Continue as host' : 'Host a new game here')
+          ),
         players(g)
       ])
       return
@@ -359,6 +379,7 @@ const play = async (code: string, name: string, creating: boolean) => {
   let previous = ''
   let hostSeen = ''
   function render() {
+    restore()
     const g = net.game
     const phase = g?.phase ?? 'wait'
     app.firstElementChild!.className = `game ${phase}`
@@ -374,7 +395,7 @@ const play = async (code: string, name: string, creating: boolean) => {
       hostSeen = g.host
       void net.syncClock()
     }
-    save(store, {game: g ?? saved.game, finds, votes} satisfies Saved)
+    save(store, {game: newest ?? undefined, finds, votes} satisfies Saved)
     renderSide(g)
     if (!g) boardView([phase], () => [])
     else if (g.phase === 'lobby') renderLobby(g)

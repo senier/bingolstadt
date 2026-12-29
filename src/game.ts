@@ -15,6 +15,8 @@ export type Total = {name: string; points: number}
 
 /** Shared room state. Only the host writes it. */
 export type Game = {
+  /** Counts the host's changes, so an old copy never wins over a newer one. */
+  rev: number
   host: string
   phase: Phase
   round: number
@@ -34,6 +36,7 @@ export type Finds = {round: number; items: Record<string, {id: string; at: numbe
 export type Votes = {round: number; items: Record<string, Vote>}
 
 export const newGame = (host: string, prompts: string[], minutes: number): Game => ({
+  rev: 0,
   host,
   phase: 'lobby',
   round: 1,

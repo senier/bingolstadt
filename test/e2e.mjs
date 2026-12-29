@@ -171,6 +171,50 @@ try {
   await seen(dora, 'After round 2')
   await dora.locator('.gallery img').waitFor({timeout: 15000})
   console.log('ok  late joiner')
+
+  // The host reloads while alone: friends who join afterwards must still get the game.
+  const enter = p => p.click('.card .primary')
+  const emil = await player('Emil', base)
+  await seen(emil, 'Round 1')
+  await emil.locator('.edit input').first().fill('a very special goat')
+  await emil.locator('.edit input').first().press('Tab')
+  // ... even if the game was saved by a version without revision numbers.
+  await emil.evaluate(() => {
+    const k = Object.keys(localStorage).find(x => x.startsWith('room:'))
+    const v = JSON.parse(localStorage[k])
+    delete v.game.rev
+    localStorage[k] = JSON.stringify(v)
+  })
+  await emil.reload()
+  await enter(emil)
+  const fay = await player('Fay', emil.url())
+  for (const p of [emil, fay]) await p.getByText('Round 1').waitFor({timeout: 15000})
+  await seen(fay, 'The host is choosing')
+  assert.equal(await emil.locator('.edit input').first().inputValue(), 'a very special goat')
+  await seen(fay, 'a very special goat')
+  console.log('ok  host reloads while alone')
+
+  // The host is away while a friend takes over: the old copy must not undo that.
+  const room = emil.url()
+  await emil.goto('about:blank')
+  await fay.getByText('The host is gone.').waitFor({timeout: 60000})
+  await click(fay, 'Take over as host')
+  await fay.getByRole('button', {name: 'Shuffle all'}).click()
+  await emil.goto(room)
+  await enter(emil)
+  await seen(emil, 'The host is choosing')
+  await emil.waitForTimeout(6000)
+  assert.equal(await fay.getByRole('button', {name: 'Start the round'}).count(), 1)
+  assert.equal(await emil.getByRole('button', {name: 'Start the round'}).count(), 0)
+  console.log('ok  returning host does not undo a takeover')
+
+  // The creator never comes back: anyone can host.
+  const gus = await player('Gus', base + '#aaaabbbb.aaaabbbbccccddddeeeeffff')
+  const hana = await player('Hana', base + '#aaaabbbb.aaaabbbbccccddddeeeeffff')
+  await seen(gus, 'Hana')
+  await hana.getByRole('button', {name: 'Host a new game here'}).click({timeout: 20000})
+  await seen(gus, 'The host is choosing')
+  console.log('ok  room without its creator')
   console.log('ALL PASSED')
 } catch (e) {
   console.error(e)

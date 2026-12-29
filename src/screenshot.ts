@@ -3,19 +3,24 @@
  * The frame belongs to Google, so the page cannot look inside it. Instead the
  * player shares this tab once and every shot is cut out of the tab's picture.
  *
- * The one cropTo() call doubles as a check: it fails for anything but this very
- * tab, so nothing else can be captured. It must happen before playback starts and
- * only once, because changing the region later freezes the video in Chrome.
+ * A capture handle proves that the shared tab is this very tab, so nothing else can
+ * be captured. Chrome's own region cropping is avoided on purpose: applied while the
+ * stream starts, it stalled the video in about half of all attempts.
  */
-type CropTargetCtor = {fromElement(el: Element): Promise<unknown>}
-type CroppableTrack = MediaStreamTrack & {cropTo(target: unknown): Promise<void>}
+type HandledTrack = MediaStreamTrack & {getCaptureHandle?(): {handle?: string} | null}
+type HandleDevices = MediaDevices & {
+  setCaptureHandleConfig?(c: {handle: string; permittedOrigins: string[]}): void
+}
 
 const MAX_WIDTH = 1280
-let track: CroppableTrack | null = null
+const devices = navigator.mediaDevices as HandleDevices | undefined
+const handle = crypto.randomUUID()
+let track: HandledTrack | null = null
 let video: HTMLVideoElement | null = null
 const listeners = new Set<() => void>()
 
-export const supported = 'CropTarget' in window && !!navigator.mediaDevices?.getDisplayMedia
+export const supported = !!devices?.setCaptureHandleConfig && !!devices.getDisplayMedia
+if (supported) devices!.setCaptureHandleConfig!({handle, permittedOrigins: [location.origin]})
 export const ready = () => track?.readyState === 'live'
 export const onChange = (f: () => void) => void listeners.add(f)
 const changed = () => listeners.forEach(f => f())
@@ -58,12 +63,9 @@ export const enable = async () => {
   } catch {
     throw new Error('Tab sharing was not allowed, so captures are off.')
   }
-  track = stream.getVideoTracks()[0] as CroppableTrack
+  track = stream.getVideoTracks()[0] as HandledTrack
   track.addEventListener('ended', stop)
-  try {
-    const ctor = (window as unknown as {CropTarget: CropTargetCtor}).CropTarget
-    await track.cropTo(await ctor.fromElement(document.body))
-  } catch {
+  if (track.getCaptureHandle?.()?.handle !== handle) {
     stop()
     throw new Error('Please share this tab, not another tab, window or screen.')
   }
@@ -87,17 +89,16 @@ export const shoot = async (el: HTMLElement): Promise<Blob> => {
   for (;;) {
     const v = video
     if (!v || !ready()) throw new Error('Tab sharing is off.')
-    const body = document.body.getBoundingClientRect()
-    if (v.videoWidth && Math.abs(v.videoWidth / v.videoHeight - body.width / body.height) < 0.01) {
+    if (v.videoWidth && Math.abs(v.videoWidth / v.videoHeight - innerWidth / innerHeight) < 0.01) {
       const box = el.getBoundingClientRect()
-      const k = v.videoWidth / body.width
+      const k = v.videoWidth / innerWidth
       const scale = Math.min(k, MAX_WIDTH / box.width)
       const canvas = document.createElement('canvas')
       canvas.width = Math.round(box.width * scale)
       canvas.height = Math.round(box.height * scale)
       canvas
         .getContext('2d')!
-        .drawImage(v, (box.left - body.left) * k, (box.top - body.top) * k, box.width * k, box.height * k, 0, 0, canvas.width, canvas.height)
+        .drawImage(v, box.left * k, box.top * k, box.width * k, box.height * k, 0, 0, canvas.width, canvas.height)
       const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/webp', 0.8))
       if (!blob) throw new Error('The picture could not be saved.')
       return blob
