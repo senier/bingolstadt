@@ -386,7 +386,7 @@ const play = async (code: string, name: string, creating: boolean) => {
         explorer.inStreetView && h('button', {onclick: () => explorer.showMap()}, 'Back to the map'),
         h('form', {onsubmit: (e: Event) => { e.preventDefault(); void attempt(async () => { if (query.value.trim() && !(await explorer.search(query.value.trim()))) toast('No such place found.') }) }}, query, h('button', {}, 'Go')),
         h('button', {onclick: () => explorer.random()}, 'Random spot'),
-        h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture.' : 'Click a street to drop in.')
+        h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture. No arrows to walk? Go back and click a street nearby.' : 'Click a street to drop in.')
       ])
     }
   }
