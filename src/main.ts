@@ -1,0 +1,423 @@
+import './style.css'
+import {APP_NAME, DEFAULT_MINUTES, DEFAULT_PROMPTS, MAX_PLAYERS, MAX_PROMPTS} from './config'
+import {h, section} from './dom'
+import * as G from './game'
+import {Explorer} from './map'
+import {Net, newRoomCode, parseRoomCode} from './net'
+import {pickPrompts} from './prompts'
+import * as shot from './screenshot'
+
+const app = document.getElementById('app')!
+const load = <T>(key: string): T | null => {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null
+  } catch {
+    return null
+  }
+}
+const save = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    /* private mode: play on without saving */
+  }
+}
+
+const toasts = h('div', {className: 'toasts', role: 'status'})
+document.body.append(toasts)
+const toast = (msg: string) => {
+  const t = h('div', {className: 'toast'}, msg)
+  toasts.append(t)
+  setTimeout(() => t.remove(), 6000)
+}
+const attempt = async (f: () => unknown) => {
+  try {
+    await f()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e))
+  }
+}
+
+const sign = (text: string) => h('h1', {className: 'sign'}, h('span', {}, text))
+const footer = () =>
+  h(
+    'footer',
+    {},
+    'Pictures go straight to the other players and vanish when you close the tab. ',
+    h('a', {href: 'https://github.com/senier/bingolstadt', target: '_blank', rel: 'noopener'}, 'Source code')
+  )
+
+const home = () => {
+  const name = h('input', {id: 'name', maxLength: 24, value: load<string>('name') ?? '', autocomplete: 'nickname', required: true})
+  const code = parseRoomCode(location.hash)
+  const link = h('input', {id: 'link', placeholder: 'Paste an invitation link'})
+  const go = (room: string, creating: boolean) => {
+    save('name', name.value.trim())
+    history.replaceState(null, '', `#${room}`)
+    void play(room, name.value.trim(), creating)
+  }
+  const form = h(
+    'form',
+    {
+      className: 'card',
+      onsubmit: (e: Event) => {
+        e.preventDefault()
+        if (!name.value.trim()) return name.focus()
+        const pasted = parseRoomCode(link.value)
+        if (link.value && !pasted) return toast('That does not look like an invitation link.')
+        if (pasted) go(pasted, false)
+        else if (code) go(code, false)
+        else go(newRoomCode(), true)
+      }
+    },
+    h('label', {htmlFor: 'name'}, 'Your name'),
+    name,
+    !code && h('label', {htmlFor: 'link'}, 'Joining friends?'),
+    !code && link,
+    h('button', {className: 'primary'}, code ? 'Join the room' : 'Create or join a room')
+  )
+  app.replaceChildren(
+    h(
+      'main',
+      {className: 'home'},
+      sign(APP_NAME),
+      h('p', {className: 'lead'}, 'Everyone gets the same list. Find each thing somewhere in Street View before time runs out, then judge each other’s finds.'),
+      form,
+      !shot.supported && h('p', {className: 'warn'}, 'You can watch and vote in this browser, but taking pictures needs desktop Chrome, Edge or another Chromium browser.'),
+      footer()
+    )
+  )
+  name.focus()
+}
+
+const play = async (code: string, name: string, creating: boolean) => {
+  app.replaceChildren(h('main', {className: 'home'}, sign(APP_NAME), h('p', {}, 'Joining the room…')))
+  let laidOut = false
+  let scheduled = false
+  const changed = () => {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => {
+      scheduled = false
+      if (laidOut) render()
+    })
+  }
+  const net = new Net(code, changed, toast)
+  await net.init()
+  const store = `room:${code}`
+  type Saved = {game?: G.Game; finds?: G.Finds; votes?: G.Votes}
+  const saved: Saved = load<Saved>(store) ?? {}
+  let finds: G.Finds = saved.finds ?? {round: 0, items: {}}
+  let votes: G.Votes = saved.votes ?? {round: 0, items: {}}
+  await net.setName(name)
+  if (saved.finds) await net.setFinds(finds)
+  if (saved.votes) await net.setVotes(votes)
+  if (creating) await net.create(G.newGame(net.me, pickPrompts(DEFAULT_PROMPTS), DEFAULT_MINUTES))
+  const joinedAt = Date.now()
+
+  // Layout: the stage stays in place so Street View is never reloaded by an update.
+  const side = h('aside', {})
+  const mapEl = h('div', {id: 'map'})
+  const frame = h('iframe', {title: 'Street View', hidden: true, allow: 'fullscreen'})
+  const view = h('div', {id: 'view'}, mapEl, frame)
+  const bar = h('div', {className: 'bar'})
+  const stage = h('div', {id: 'stage'}, bar, view)
+  const board = h('div', {id: 'board'})
+  app.replaceChildren(h('div', {className: 'game'}, side, stage, board))
+  const explorer = new Explorer(mapEl, frame, changed)
+  const sideView = section(side)
+  const barView = section(bar)
+  const boardView = section(board)
+  shot.onChange(changed)
+
+  const isHost = () => net.game?.host === net.me
+  const invite = () =>
+    attempt(async () => {
+      await navigator.clipboard.writeText(location.href)
+      toast('Invitation link copied.')
+    })
+
+  let busy = -1
+  const capture = (prompt: number) =>
+    attempt(async () => {
+      const g = net.game
+      if (!g || busy >= 0) return
+      if (!shot.ready()) await shot.enable()
+      if (!explorer.inStreetView) return toast('Open Street View first: click a street on the map.')
+      if (g.phase !== 'play' || net.now() >= g.endsAt) return
+      busy = prompt
+      render()
+      try {
+        const blob = await shot.shoot(view)
+        if (net.now() >= g.endsAt) return toast('Too late, time is up.')
+        const id = crypto.randomUUID()
+        const at = Math.round((net.now() - (g.endsAt - g.minutes * 60_000)) / 1000)
+        const items = finds.round === g.round ? finds.items : {}
+        finds = {round: g.round, items: {...items, [prompt]: {id, at}}}
+        await Promise.all([net.setFinds(finds), net.shareImage(id, blob)])
+      } finally {
+        busy = -1
+        render()
+      }
+    })
+  const discard = (prompt: number) =>
+    attempt(async () => {
+      const {[prompt]: _, ...items} = finds.items
+      finds = {...finds, items}
+      await net.setFinds(finds)
+    })
+  const vote = (id: string, v: G.Vote) =>
+    attempt(async () => {
+      const g = net.game
+      if (!g) return
+      votes = {round: g.round, items: {...(votes.round === g.round ? votes.items : {}), [id]: v}}
+      await net.setVotes(votes)
+    })
+  const takeOver = () =>
+    net.update(g => ({
+      ...g,
+      endsAt: g.endsAt - (net.now() - Date.now()), // translate to our clock
+      host: net.me
+    }))
+
+  const players = (g: G.Game | null) => {
+    const points = g ? (g.phase === 'score' ? G.addTotals(g.totals, G.roundPoints(g)) : g.totals) : {}
+    return h(
+      'ul',
+      {className: 'players'},
+      ...net.onlineIds().map(id =>
+        h(
+          'li',
+          {},
+          h('span', {}, net.nameOf(id), id === net.me && ' (you)'),
+          g?.host === id && h('small', {}, 'host'),
+          g?.phase === 'play' &&
+            h('small', {}, `${Object.keys(net.finds.get(id)?.round === g.round ? net.finds.get(id)!.items : {}).length}/${g.prompts.length}`),
+          !!Object.keys(points).length && h('b', {}, String(points[id]?.points ?? 0))
+        )
+      )
+    )
+  }
+  const hostGone = (g: G.Game) =>
+    !net.online(g.host) &&
+    h('div', {className: 'warn'}, h('p', {}, 'The host is gone.'), h('button', {onclick: () => attempt(takeOver)}, 'Take over as host'))
+  const enableButton = () =>
+    shot.supported &&
+    (shot.ready()
+      ? h('p', {className: 'ok'}, 'Pictures are on.')
+      : h(
+          'div',
+          {className: 'note'},
+          h('p', {}, 'Your browser will ask to share this tab. Only the Street View area is ever pictured, and only when you click a prompt.'),
+          h('button', {onclick: () => attempt(shot.enable)}, 'Turn on pictures')
+        ))
+
+  const renderSide = (g: G.Game | null) => {
+    const online = net.onlineIds()
+    const deps = [g, online, [...net.names], [...net.finds], shot.ready(), busy, Date.now() - joinedAt > 8000]
+    if (!g) {
+      const alone = online.length < 2
+      sideView(deps, () => [
+        sign(APP_NAME),
+        h('p', {}, alone ? 'Looking for your friends… Keep this tab open.' : 'Connected. Loading the game…'),
+        alone && Date.now() - joinedAt > 8000 && !!saved.game &&
+          h('div', {className: 'note'}, h('p', {}, 'Nobody is here right now.'), h('button', {onclick: () => attempt(() => net.create({...saved.game!, host: net.me}))}, 'Continue the saved game')),
+        players(g)
+      ])
+      return
+    }
+    const host = isHost()
+    if (g.phase === 'play') {
+      const mine = finds.round === g.round ? finds.items : {}
+      sideView(deps, () => [
+        h('div', {className: 'timer', id: 'timer'}, G.clock(g.endsAt - net.now())),
+        h(
+          'ol',
+          {className: 'prompts'},
+          ...g.prompts.map((p, i) => {
+            const f = mine[i]
+            const img = f && net.images.get(f.id)
+            return h(
+              'li',
+              {className: f ? 'found' : ''},
+              h('button', {className: 'prompt', disabled: busy >= 0 || !shot.supported, title: f ? 'Click to replace your picture' : 'Click to take a picture', onclick: () => capture(i)}, img && h('img', {src: img, alt: 'Your picture'}), h('span', {}, p), busy === i && h('small', {}, 'Saving…')),
+              !!f && h('button', {className: 'quiet', 'aria-label': `Remove your picture of ${p}`, onclick: () => discard(i)}, '✕')
+            )
+          })
+        ),
+        !shot.ready() && enableButton(),
+        h('h2', {}, 'Players'),
+        players(g),
+        host && h('button', {onclick: () => attempt(() => net.update(s => ({...s, endsAt: Date.now()})))}, 'End the round now'),
+        hostGone(g)
+      ])
+      return
+    }
+    sideView(deps, () => [
+      sign(APP_NAME),
+      h('h2', {}, 'Players'),
+      players(g),
+      online.length < MAX_PLAYERS && h('button', {onclick: invite}, 'Copy invitation link'),
+      g.phase === 'lobby' && enableButton(),
+      hostGone(g),
+      footer()
+    ])
+  }
+
+  const renderLobby = (g: G.Game) => {
+    const host = isHost()
+    const setPrompts = (f: (p: string[]) => string[]) => attempt(() => net.update(s => ({...s, prompts: f(s.prompts)})))
+    boardView([g.phase, host, g.prompts, g.minutes, g.round], () => [
+      h('h2', {}, `Round ${g.round}`),
+      h('p', {}, host ? 'Change the list however you like, then start.' : 'The host is choosing what to look for.'),
+      h(
+        'ol',
+        {className: 'edit'},
+        ...g.prompts.map((p, i) =>
+          h(
+            'li',
+            {},
+            host ? h('input', {value: p, maxLength: 100, 'aria-label': `Prompt ${i + 1}`, onchange: (e: Event) => { const v = (e.target as HTMLInputElement).value.trim(); void setPrompts(a => a.map((x, j) => (j === i ? v || x : x))) }}) : h('span', {}, p),
+            host && h('button', {className: 'quiet', title: 'Swap for another prompt', 'aria-label': `Swap ${p}`, onclick: () => setPrompts(a => a.map((x, j) => (j === i ? pickPrompts(1, a)[0]! : x)))}, '↻'),
+            host && g.prompts.length > 1 && h('button', {className: 'quiet', 'aria-label': `Remove ${p}`, onclick: () => setPrompts(a => a.filter((_, j) => j !== i))}, '✕')
+          )
+        )
+      ),
+      host &&
+        h(
+          'div',
+          {className: 'row'},
+          h('button', {disabled: g.prompts.length >= MAX_PROMPTS, onclick: () => setPrompts(a => [...a, ...pickPrompts(1, a)])}, 'Add a prompt'),
+          h('button', {onclick: () => setPrompts(a => pickPrompts(a.length, a))}, 'Shuffle all'),
+          h('label', {}, 'Minutes ', h('input', {type: 'number', min: 1, max: 60, value: String(g.minutes), onchange: (e: Event) => { const v = Math.round(Number((e.target as HTMLInputElement).value)); void attempt(() => net.update(s => ({...s, minutes: Math.min(60, Math.max(1, v || DEFAULT_MINUTES))}))) }}))
+        ),
+      host ? h('button', {className: 'primary', onclick: () => attempt(() => net.update(s => G.start(s, Date.now())))}, 'Start the round') : h('p', {}, `The round will last ${g.minutes} minutes.`)
+    ])
+  }
+
+  const picture = (c: G.Capture) => {
+    const src = net.images.get(c.id)
+    if (!src) void net.want(c.id, changed)
+    return src ? h('img', {src, alt: `${c.name}’s picture`}) : h('div', {className: 'missing'}, 'Waiting for this picture…')
+  }
+
+  const renderReview = (g: G.Game) => {
+    const c = g.captures[g.index]
+    if (!c) return
+    const host = isHost()
+    const t = G.tally(net.votes, g.round, c.id)
+    const mine = votes.round === g.round ? votes.items[c.id] : undefined
+    const ruling = G.rulingOf(g, c.id)
+    const next = (removed: boolean) => attempt(() => net.update(s => (s.index === g.index ? G.ruleAndNext(s, removed) : s)))
+    boardView([g.phase, c, g.index, host, t, mine, ruling, net.images.get(c.id)], () => [
+      h('div', {className: 'row spread'}, h('h2', {}, g.prompts[c.prompt] ?? ''), h('span', {}, `${g.index + 1} of ${g.captures.length}`)),
+      h('div', {className: 'photo'}, picture(c)),
+      h('p', {}, `Found by ${c.name} after ${G.clock(c.at * 1000)}`),
+      h(
+        'div',
+        {className: 'row votes'},
+        h('button', {'aria-pressed': String(mine === 'keep'), onclick: () => vote(c.id, 'keep')}, `Keep (${t.keep})`),
+        h('button', {'aria-pressed': String(mine === 'remove'), onclick: () => vote(c.id, 'remove')}, `Remove (${t.remove})`)
+      ),
+      host
+        ? h(
+            'div',
+            {className: 'row hostbar'},
+            h('button', {disabled: g.index === 0, onclick: () => attempt(() => net.update(s => ({...s, index: Math.max(0, s.index - 1)})))}, 'Back'),
+            h('button', {className: 'primary', disabled: t.keep + t.remove === 0, onclick: () => next(!G.survives(t))}, 'Accept the vote'),
+            h('button', {onclick: () => next(false)}, 'Keep anyway'),
+            h('button', {onclick: () => next(true)}, 'Remove anyway'),
+            h('button', {'aria-pressed': String(ruling.extra), onclick: () => attempt(() => net.update(s => ({...s, rulings: {...s.rulings, [c.id]: {...ruling, extra: !ruling.extra}}})))}, 'Extra point')
+          )
+        : h('p', {}, 'More than half must vote “Keep”. The host moves on.')
+    ])
+  }
+
+  const renderScore = (g: G.Game) => {
+    const round = G.roundPoints(g)
+    const total = Object.entries(G.addTotals(g.totals, round)).sort(([, a], [, b]) => b.points - a.points)
+    boardView([g, isHost(), g.captures.map(c => net.images.get(c.id))], () => [
+      h('h2', {}, `After round ${g.round}`),
+      h(
+        'table',
+        {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'This round'), h('th', {}, 'Total'))),
+        h('tbody', {}, ...total.map(([id, t]) => h('tr', {}, h('td', {}, t.name), h('td', {}, `+${round[id]?.points ?? 0}`), h('td', {}, h('b', {}, String(t.points))))))
+      ),
+      isHost()
+        ? h(
+            'div',
+            {className: 'row'},
+            h('button', {className: 'primary', onclick: () => attempt(() => net.update(s => (s.phase === 'score' ? G.nextRound(s, pickPrompts(s.prompts.length, s.prompts)) : s)))}, 'Next round'),
+            h('button', {onclick: () => attempt(() => net.update(s => ({...s, phase: 'review'})))}, 'Back to voting')
+          )
+        : h('p', {}, 'The host starts the next round.'),
+      h('div', {className: 'gallery'}, ...g.captures.map(c => h('figure', {className: G.rulingOf(g, c.id).removed ? 'removed' : ''}, picture(c), h('figcaption', {}, `${g.prompts[c.prompt]} · ${c.name}`))))
+    ])
+  }
+
+  let previous = ''
+  let hostSeen = ''
+  function render() {
+    const g = net.game
+    const phase = g?.phase ?? 'wait'
+    app.firstElementChild!.className = `game ${phase}`
+    const step = `${phase}${g?.round}`
+    if (step !== previous) {
+      if (phase === 'play') explorer.showMap()
+      if (phase === 'lobby') net.clearImages()
+      if (phase !== 'play') frame.removeAttribute('src')
+      previous = step
+      document.title = APP_NAME
+    }
+    if (g && g.host !== hostSeen && net.online(g.host)) {
+      hostSeen = g.host
+      void net.syncClock()
+    }
+    save(store, {game: g ?? saved.game, finds, votes} satisfies Saved)
+    renderSide(g)
+    if (!g) boardView([phase], () => [])
+    else if (g.phase === 'lobby') renderLobby(g)
+    else if (g.phase === 'review') renderReview(g)
+    else if (g.phase === 'score') renderScore(g)
+    else {
+      const query = h('input', {type: 'search', placeholder: 'City, street or place', 'aria-label': 'Find a place'})
+      barView([explorer.inStreetView], () => [
+        explorer.inStreetView && h('button', {onclick: () => explorer.showMap()}, 'Back to the map'),
+        h('form', {onsubmit: (e: Event) => { e.preventDefault(); void attempt(async () => { if (query.value.trim() && !(await explorer.search(query.value.trim()))) toast('No such place found.') }) }}, query, h('button', {}, 'Go')),
+        h('button', {onclick: () => explorer.random()}, 'Random spot'),
+        h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture.' : 'Click a street to drop in.')
+      ])
+    }
+  }
+
+  let ending = -1
+  setInterval(() => {
+    const g = net.game
+    if (!g) return changed()
+    if (g.phase !== 'play') return
+    const left = g.endsAt - net.now()
+    const timer = document.getElementById('timer')
+    if (timer) {
+      timer.textContent = G.clock(left)
+      timer.classList.toggle('late', left < 60_000)
+      document.title = `${G.clock(left)} · ${APP_NAME}`
+    }
+    // Give last-second finds a moment to arrive before freezing the list.
+    if (isHost() && left < -2000 && ending !== g.round) {
+      ending = g.round
+      const next = G.toReview(g, net.finds, net.nameOf)
+      if (next.phase === 'lobby') toast('Nobody found anything. Try again?')
+      void attempt(() => net.update(s => (s.phase === 'play' && s.round === g.round ? next : s)))
+    }
+  }, 250)
+  setInterval(() => void net.syncClock(), 30_000)
+  addEventListener('beforeunload', e => {
+    if (net.game?.phase === 'play') e.preventDefault()
+  })
+  laidOut = true
+  render()
+}
+
+addEventListener('hashchange', () => location.reload())
+home()

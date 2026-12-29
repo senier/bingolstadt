@@ -1,0 +1,55 @@
+# Bingolstadt
+
+A street-level scavenger hunt for 2–8 friends. Everyone gets the same list of things to
+find in Street View, takes a picture of each one, and then votes on everybody's finds.
+
+**Play:** https://senier.github.io/bingolstadt/
+
+There is no game server, account or API key. The page is static, and the players' browsers
+talk directly to each other.
+
+## How to play
+
+1. Create a room and send your friends the invitation link. Anyone with the link can join.
+2. The host edits the prompts and the length of the round, then starts it.
+3. Click a street on the map, search for a place or try a random spot. Walk around, then click a
+   prompt to take a picture. The first time, the browser asks to share **this tab**.
+4. When time is up, everyone votes. A picture needs more than half the votes to stay.
+5. Each picture that stays is worth one point, or two if the host gives an extra point.
+
+Taking pictures needs desktop Chrome, Edge or another Chromium browser. Other browsers can join
+and vote.
+
+## Things to know
+
+- **Street View may stop working.** The page uses an undocumented Google address that needs no
+  key, and Google may change or block it. It is isolated in `src/map.ts`.
+- **Some players may not connect.** A strict network or VPN can block direct connections. A TURN
+  server in `src/config.ts` fixes that. The file is public, so only add credentials that may be.
+- **It is made for friends.** The host is trusted, and a modified browser could cheat.
+- **Pictures are kept in memory only** and are dropped when the next round starts. Names, prompts, votes and
+  scores are saved in each player's browser so that a reload does not lose the game.
+- **Other services see some traffic:** Google (Street View, connection setup), OpenStreetMap (map
+  and place search), Cloudflare (connection setup) and public Nostr relays (encrypted
+  introductions). Players' browsers learn each other's IP addresses.
+
+## Development
+
+```sh
+npm install
+npm run dev     # local server
+npm test        # rules
+npm run build   # type check and build into dist/
+npm run e2e     # full game in several Chrome windows; needs a display (or xvfb-run) and HEADED=1
+```
+
+Every push to `main` runs the rule tests, builds the page and deploys it to GitHub Pages.
+
+| File | Purpose |
+|---|---|
+| `src/game.ts` | Rules and scoring, without network or page code |
+| `src/net.ts` | Rooms, shared state and pictures over [Trystero](https://github.com/dmotz/trystero) |
+| `src/screenshot.ts` | Taking pictures of the Street View area |
+| `src/map.ts` | Map, search and Street View |
+| `src/main.ts` | Interface |
+| `src/prompts.ts` | The list of things to find |
