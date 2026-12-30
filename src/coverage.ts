@@ -69,9 +69,9 @@ export const nearestCovered = async (tile: TileSource, at: LatLng, zoom: number,
     const step = Math.min(2, COVERAGE_MAX_ZOOM - z)
     z += step
     p = {x: hit.x * 2 ** step, y: hit.y * 2 ** step}
-    // Lines are drawn wider when zoomed out; look a little beyond that width.
-    const finer: {x: number; y: number} | null = await nearestPixel(tile, z, p.x, p.y, 64)
-    hit = finer ?? p
+    // Zoomed-out coverage is drawn as blobs far wider than the street, so look further if needed.
+    hit = (await nearestPixel(tile, z, p.x, p.y, 64)) ?? (await nearestPixel(tile, z, p.x, p.y, 400))
+    if (!hit) return null
   }
   return toLatLng(hit.x, hit.y, z)
 }

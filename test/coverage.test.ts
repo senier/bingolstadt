@@ -28,6 +28,19 @@ it('rejects clicks far from any street', async () => {
   expect(await nearestCovered(street, toLatLng(p.x + 60, p.y, 12), 12)).toBeNull()
 })
 
+it('follows a coarse blob to the real street, and rejects a blob without one', async () => {
+  // Zoomed out, everything within 60 pixels of the street is drawn as covered.
+  const blob = (real: TileSource): TileSource => async (z, tx, ty) => {
+    if (z > 8) return real(z, tx, ty)
+    const {x} = toPixel({lat: 51, lng: 13.75}, z)
+    return new Uint8Array(65536).map((_, i) => (Math.abs(tx * 256 + (i % 256) - x) < 60 ? 255 : 0))
+  }
+  const p = toPixel({lat: 50.5, lng: 13.75}, 8)
+  const click = toLatLng(p.x + 55, p.y, 8)
+  expect(metresEast((await nearestCovered(blob(street), click, 8))!.lng)).toBeLessThan(5)
+  expect(await nearestCovered(blob(async () => new Uint8Array(65536)), click, 8)).toBeNull()
+})
+
 /** A fake screenshot with the framed element at (x, y), scaled by k. */
 const picture = (x: number, y: number, w: number, h: number, k: number, corners = true) => {
   const width = 900, height = 700
