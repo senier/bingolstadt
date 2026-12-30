@@ -60,13 +60,13 @@ const nearestPixel = async (tile: TileSource, z: number, px: number, py: number,
  * The covered street nearest to a click at the given map zoom, or null if none is close.
  * On a zoomed-out map one pixel is kilometres wide, so the match is refined level by level.
  */
-export const nearestCovered = async (tile: TileSource, at: LatLng, zoom: number, radius = 40): Promise<LatLng | null> => {
+export const nearestCovered = async (tile: TileSource, at: LatLng, zoom: number, radius = 40, to = COVERAGE_MAX_ZOOM): Promise<LatLng | null> => {
   let z = Math.max(0, Math.min(COVERAGE_MAX_ZOOM, Math.round(zoom)))
   let p = toPixel(at, z)
   let hit = await nearestPixel(tile, z, p.x, p.y, radius)
   if (!hit) return null
-  while (z < COVERAGE_MAX_ZOOM) {
-    const step = Math.min(2, COVERAGE_MAX_ZOOM - z)
+  while (z < to) {
+    const step = Math.min(2, to - z)
     z += step
     p = {x: hit.x * 2 ** step, y: hit.y * 2 ** step}
     // Zoomed-out coverage is drawn as blobs far wider than the street, so look further if needed.
@@ -74,6 +74,44 @@ export const nearestCovered = async (tile: TileSource, at: LatLng, zoom: number,
     if (!hit) return null
   }
   return toLatLng(hit.x, hit.y, z)
+}
+
+/** Rough outlines of the continents: south, north, west, east. */
+const REGIONS: [number, number, number, number][] = [
+  [36, 70, -10, 40], // Europe
+  [15, 60, -128, -60], // North America
+  [-54, 12, -80, -35], // South America
+  [-35, 35, -17, 50], // Africa
+  [-10, 48, 60, 146], // Asia
+  [-47, -11, 113, 179] // Australia and New Zealand
+]
+
+/**
+ * A random covered place, or null if none was found. Every continent is equally likely, and
+ * within it every place, so big cities are rare. Two times out of three the most built-up of a
+ * few candidates wins, because endless empty roads are no fun either.
+ */
+export const randomCovered = async (tile: TileSource, random = Math.random): Promise<LatLng | null> => {
+  const DETAIL = 13 // one tile is a few kilometres: a village or a district
+  const candidate = async () => {
+    const [s, n, w, e] = REGIONS[Math.floor(random() * REGIONS.length)]!
+    // Even spread on the globe rather than on the map, which stretches the far north.
+    const sin = (d: number) => Math.sin((d * Math.PI) / 180)
+    const lat = (Math.asin(sin(s) + random() * (sin(n) - sin(s))) * 180) / Math.PI
+    const at = await nearestCovered(tile, {lat, lng: w + random() * (e - w)}, 5, 3, DETAIL)
+    if (!at) return null
+    const p = toPixel(at, DETAIL)
+    const alpha = await tile(DETAIL, Math.floor(p.x / SIZE), Math.floor(p.y / SIZE))
+    return {at, streets: alpha.reduce((sum, a) => sum + (a >= 100 ? 1 : 0), 0)}
+  }
+  for (let round = 0; round < 5; round++) {
+    const found = (await Promise.all(Array.from({length: 8}, candidate))).filter(c => c !== null).slice(0, 4)
+    if (!found.length) continue
+    const pick = random() < 1 / 3 ? found[0]! : found.reduce((a, b) => (b.streets > a.streets ? b : a))
+    const spot = await nearestCovered(tile, pick.at, DETAIL, 64)
+    if (spot) return spot
+  }
+  return null
 }
 
 /** False where the browser scrambles canvas contents to prevent fingerprinting. */
@@ -112,7 +150,7 @@ export const loadTile: TileSource = (z, x, y) => {
     })()
     tile.catch(() => cache.delete(key))
     cache.set(key, tile)
-    if (cache.size > 200) cache.delete(cache.keys().next().value!)
+    if (cache.size > 500) cache.delete(cache.keys().next().value!)
   }
   return tile
 }

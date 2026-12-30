@@ -2,6 +2,7 @@ import './style.css'
 import {APP_NAME, DEFAULT_MINUTES, DEFAULT_PROMPTS, MAX_PLAYERS, MAX_PROMPTS} from './config'
 import {h, section} from './dom'
 import * as G from './game'
+import {MAX_IDEAS, MAX_IDEA_LENGTH, addIdea, dropPlayed, ideaKey, rankIdeas, toIdeas, toggleIdeaVote, withFavourites, type Ideas} from './ideas'
 import {Explorer} from './map'
 import {Net, newRoomCode, parseRoomCode} from './net'
 import {pickPrompts} from './prompts'
@@ -137,11 +138,13 @@ const play = async (code: string, name: string, creating: boolean) => {
   const net = new Net(code, changed, toast)
   await net.init()
   const store = `room:${code}`
-  type Saved = {game?: G.Game; finds?: G.Finds; votes?: G.Votes}
+  type Saved = {game?: G.Game; finds?: G.Finds; votes?: G.Votes; ideas?: Ideas}
   const saved: Saved = load<Saved>(store) ?? {}
   let finds: G.Finds = saved.finds ?? {round: 0, items: {}}
   let votes: G.Votes = saved.votes ?? {round: 0, items: {}}
+  let ideas = toIdeas(saved.ideas)
   await net.setName(name)
+  if (saved.ideas) await net.setIdeas(ideas)
   if (saved.finds) await net.setFinds(finds)
   if (saved.votes) await net.setVotes(votes)
   if (creating) await net.create(G.newGame(net.me, pickPrompts(DEFAULT_PROMPTS), DEFAULT_MINUTES))
@@ -170,12 +173,14 @@ const play = async (code: string, name: string, creating: boolean) => {
   const viewFrame = shot.sharesTab ? view : h('div', {className: 'marked'}, view, ...shot.markers())
   const bar = h('div', {className: 'bar'})
   const stage = h('div', {id: 'stage'}, bar, viewFrame)
-  const board = h('div', {id: 'board'})
+  const pane = h('div', {className: 'pane'})
+  const ideaBox = h('div', {className: 'pane ideas', hidden: true})
+  const board = h('div', {id: 'board'}, pane, ideaBox)
   app.replaceChildren(h('div', {className: 'game'}, side, stage, board))
   const explorer = new Explorer(mapEl, frame, changed, toast)
   const sideView = section(side)
   const barView = section(bar)
-  const boardView = section(board)
+  const boardView = section(pane)
   shot.onChange(changed)
 
   const isHost = () => net.game?.host === net.me
@@ -351,6 +356,68 @@ const play = async (code: string, name: string, creating: boolean) => {
     ])
   }
 
+  const setIdeas = (next: Ideas) => {
+    ideas = next
+    void attempt(() => net.setIdeas(ideas))
+  }
+  // The form is built once and never replaced, so typing survives other players' changes.
+  const ideaInput = h('input', {id: 'idea', maxLength: MAX_IDEA_LENGTH, placeholder: 'e.g. a red phone box'})
+  const ideaList = h('div', {})
+  const ideaView = section(ideaList)
+  ideaBox.append(
+    h('h2', {}, 'Your own words'),
+    h('p', {}, 'Suggest things to look for and vote for the ones you like.'),
+    h(
+      'form',
+      {
+        className: 'row',
+        onsubmit: (e: Event) => {
+          e.preventDefault()
+          const text = ideaInput.value.trim()
+          if (!text) return
+          if (ideas.words.length >= MAX_IDEAS) return toast(`You can suggest up to ${MAX_IDEAS} words at a time.`)
+          const key = ideaKey(text)
+          if (net.game?.prompts.some(p => ideaKey(p) === key)) toast('That is already on the list.')
+          // Someone else had the same idea: count it as a vote instead.
+          else if (rankIdeas(net.ideas).some(i => i.key === key)) !ideas.votes.includes(key) && !ideas.words.some(w => ideaKey(w) === key) && setIdeas(toggleIdeaVote(ideas, key))
+          else setIdeas(addIdea(ideas, text))
+          ideaInput.value = ''
+        }
+      },
+      h('label', {htmlFor: 'idea', className: 'hidden'}, 'Your suggestion'),
+      ideaInput,
+      h('button', {}, 'Suggest')
+    ),
+    ideaList
+  )
+
+  const renderIdeas = (g: G.Game) => {
+    const host = isHost()
+    const ranked = rankIdeas(net.ideas, g.prompts)
+    const setPrompts = (f: (p: string[]) => string[]) => attempt(() => net.update(s => ({...s, prompts: f(s.prompts)})))
+    ideaView([ranked, host, g.prompts.length, [...net.names]], () => [
+      !ranked.length && h('p', {className: 'soft'}, 'No suggestions yet.'),
+      h(
+        'ul',
+        {className: 'edit'},
+        ...ranked.map(i => {
+          const mine = i.by.includes(net.me)
+          const voted = i.voters.includes(net.me)
+          return h(
+            'li',
+            {},
+            h('button', {className: 'votes-for', 'aria-pressed': String(voted), disabled: mine, title: i.voters.map(net.nameOf).join(', '), 'aria-label': `Vote for ${i.word}`, onclick: () => setIdeas(toggleIdeaVote(ideas, i.key))}, `👍 ${i.votes}`),
+            h('span', {}, i.word, h('small', {}, ` ${mine ? 'you' : i.by.map(net.nameOf).join(', ')}`)),
+            host && h('button', {disabled: g.prompts.length >= MAX_PROMPTS, 'aria-label': `Add ${i.word} to the list`, onclick: () => setPrompts(a => (a.some(p => ideaKey(p) === i.key) ? a : [...a, i.word]))}, 'Add'),
+            mine && h('button', {className: 'quiet', 'aria-label': `Withdraw ${i.word}`, onclick: () => setIdeas({...ideas, words: ideas.words.filter(w => ideaKey(w) !== i.key)})}, '✕')
+          )
+        })
+      ),
+      host && !!ranked.length && h('button', {onclick: () => setPrompts(a => withFavourites(a, rankIdeas(net.ideas)))}, 'Use the favourites'),
+      host && !!ranked.length && h('p', {className: 'soft'}, 'Puts the most popular suggestions at the top of the list. It keeps its length, so prompts at the end make room.')
+    ])
+  }
+
   const picture = (c: G.Capture) => {
     const src = net.images.get(c.id)
     if (!src) void net.want(c.id, changed)
@@ -423,6 +490,11 @@ const play = async (code: string, name: string, creating: boolean) => {
     if (step !== previous) {
       if (phase === 'play') explorer.showMap()
       if (phase === 'lobby') net.clearImages()
+      if (phase === 'play') {
+        explorer.prepareRandom()
+        const left = dropPlayed(ideas, g!.prompts)
+        if (left.words.length !== ideas.words.length || left.votes.length !== ideas.votes.length) setIdeas(left)
+      }
       if (phase !== 'play') frame.removeAttribute('src')
       previous = step
       setTitle(APP_NAME)
@@ -431,8 +503,10 @@ const play = async (code: string, name: string, creating: boolean) => {
       hostSeen = g.host
       void net.syncClock()
     }
-    save(store, {game: newest ?? undefined, finds, votes} satisfies Saved)
+    save(store, {game: newest ?? undefined, finds, votes, ideas} satisfies Saved)
     renderSide(g)
+    ideaBox.hidden = phase !== 'lobby'
+    if (g?.phase === 'lobby') renderIdeas(g)
     if (!g) boardView([phase], () => [])
     else if (g.phase === 'lobby') renderLobby(g)
     else if (g.phase === 'review') renderReview(g)
@@ -442,7 +516,7 @@ const play = async (code: string, name: string, creating: boolean) => {
       barView([explorer.inStreetView], () => [
         explorer.inStreetView && h('button', {onclick: () => explorer.showMap()}, 'Back to the map'),
         h('form', {onsubmit: (e: Event) => { e.preventDefault(); void attempt(async () => { if (query.value.trim() && !(await explorer.search(query.value.trim()))) toast('No such place found.') }) }}, query, h('button', {}, 'Go')),
-        h('button', {onclick: () => explorer.random()}, 'Random spot'),
+        h('button', {onclick: () => attempt(() => explorer.random())}, 'Random spot'),
         h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture. No arrows to walk? Go back and click a street nearby.' : 'Street View is available on the blue lines.')
       ])
     }

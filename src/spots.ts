@@ -1,5 +1,5 @@
 /**
- * Starting points for the "Random spot" button. All are ordinary streets with
+ * Fallback for the "Random spot" button when coverage cannot be read. All are ordinary streets with
  * Google's own pictures: at landmarks, the embed often picks a single visitor
  * photo from which you cannot walk anywhere.
  */

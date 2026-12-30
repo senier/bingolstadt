@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest'
-import {nearestCovered, toLatLng, toPixel, type TileSource} from '../src/coverage'
+import {nearestCovered, randomCovered, toLatLng, toPixel, type TileSource} from '../src/coverage'
 import {MARK, locate} from '../src/markers'
 
 // A north-south street at 13.75° E that ends at 51° N, drawn 5 pixels wide at every zoom.
@@ -65,3 +65,12 @@ it.each([1, 1.25, 0.6])('finds the marked area at scale %f', k => {
   expect(Math.abs(r.w - (500 * k - 2))).toBeLessThan(3)
 })
 it('finds nothing without the markers', () => expect(locate(picture(120, 90, 500, 400, 1, false), 500, 400)).toBeNull())
+
+it('finds random places on real streets, spread over the world', async () => {
+  // A street grid everywhere, drawn 2 pixels wide.
+  const grid: TileSource = async () => new Uint8Array(65536).map((_, i) => (i % 64 < 2 || (i >> 8) % 64 < 2 ? 255 : 0))
+  const spots = await Promise.all(Array.from({length: 40}, () => randomCovered(grid)))
+  expect(spots.every(s => s !== null)).toBe(true)
+  expect(new Set(spots.map(s => `${s!.lat > 0}${Math.floor(s!.lng / 60)}`)).size).toBeGreaterThan(4)
+})
+it('gives up when nothing is covered', async () => expect(await randomCovered(async () => new Uint8Array(65536))).toBeNull())

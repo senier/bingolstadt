@@ -94,7 +94,10 @@ const colours = img => img.evaluate(async el => {
   return [[6, 6], [el.naturalWidth - 6, 6], [6, el.naturalHeight - 6], [el.naturalWidth - 6, el.naturalHeight - 6]].map(([x, y]) => [...c.getImageData(x, y, 1, 1).data.slice(0, 3)])
 })
 const shoot = async (p, i) => {
+  const frame = p.locator('iframe')
+  const before = await frame.getAttribute('src')
   await click(p, 'Random spot')
+  for (let i = 0; i < 100 && [null, before].includes(await frame.getAttribute('src')); i++) await p.waitForTimeout(100)
   await p.waitForTimeout(700)
   await p.locator('.prompt').nth(i).click()
   const img = p.locator('.prompts li').nth(i).locator('img')
@@ -118,6 +121,26 @@ try {
   await anna.locator('.edit input').first().press('Tab')
   await seen(ben, 'a <b>bold</b> cat')
   console.log('ok  prompt edits arrive, as plain text')
+
+  // Own words: suggest, vote, and let the host take the favourites.
+  const suggest = async (p, w) => { await p.fill('#idea', w); await p.press('#idea', 'Enter') }
+  await suggest(ben, 'a purple bench')
+  await suggest(cem, 'a <i>tiny</i> door')
+  await anna.fill('#idea', 'half a tho') // typing must survive the others' changes
+  await suggest(cem, 'A Purple Bench') // the same idea counts as a vote
+  await cem.getByRole('button', {name: 'Vote for a purple bench'}).getByText('2').waitFor()
+  await ben.getByRole('button', {name: 'Vote for a <i>tiny</i> door'}).click()
+  await anna.getByRole('button', {name: 'Vote for a purple bench'}).click()
+  await anna.getByRole('button', {name: 'Vote for a purple bench'}).getByText('3').waitFor()
+  await anna.getByRole('button', {name: 'Vote for a <i>tiny</i> door'}).getByText('2').waitFor()
+  assert.equal(await anna.inputValue('#idea'), 'half a tho')
+  assert.equal(await ben.getByRole('button', {name: 'Use the favourites'}).count(), 0)
+  await snap(anna, '1-ideas')
+  await click(anna, 'Use the favourites')
+  await ben.locator('.pane:not(.ideas) .edit li').first().getByText('a purple bench').waitFor()
+  const list = await ben.locator('.pane:not(.ideas) .edit li').allTextContents()
+  assert.deepEqual([list.length, list[0], list[1]], [5, 'a purple bench', 'a <i>tiny</i> door'])
+  console.log('ok  suggestions, votes and favourites')
 
   await click(anna, 'Start the round')
   for (const p of [anna, ben, cem]) await p.locator('#timer').waitFor()
@@ -192,6 +215,7 @@ try {
   // Next round, then the host leaves and Ben takes over.
   await click(anna, 'Next round')
   await seen(ben, 'Round 2')
+  await seen(ben, 'No suggestions yet.') // played words do not come back
   await click(anna, 'Start the round')
   await ben.locator('#timer').waitFor()
   await browsers[0].close()

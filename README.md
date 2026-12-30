@@ -11,7 +11,8 @@ talk directly to each other.
 ## How to play
 
 1. Create a room and send your friends the invitation link. Anyone with the link can join.
-2. The host edits the prompts and the length of the round, then starts it.
+2. Everyone can suggest their own words and vote on them. The host edits the list, can take over the
+   favourites, sets the length of the round and starts it.
 3. Click a blue line on the map, search for a place or try a random spot. A click near a line drops
    you on it. Walk around, then click a prompt to take a picture. The first time, the browser asks
    to share **this tab** (Chrome, Edge) or something else (Firefox and relatives: pick the entry that starts with **👉 SHARE THIS**). A test
@@ -58,4 +59,5 @@ Every push to `main` runs the rule tests, builds the page and deploys it to GitH
 | `src/coverage.ts` | Where Street View exists, and the nearest street to a click |
 | `src/map.ts` | Map, search and Street View |
 | `src/main.ts` | Interface |
+| `src/ideas.ts` | Players' suggestions and votes |
 | `src/prompts.ts` | The list of things to find |

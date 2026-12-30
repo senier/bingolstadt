@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import {COVERAGE_HOSTS, COVERAGE_MAX_ZOOM, COVERAGE_URL, canvasReadable, loadTile, nearestCovered} from './coverage'
+import {COVERAGE_HOSTS, COVERAGE_MAX_ZOOM, COVERAGE_URL, canvasReadable, loadTile, nearestCovered, randomCovered} from './coverage'
 import {SPOTS} from './spots'
 
 /** Google's undocumented keyless Street View embed. If it ever stops working, replace it here. */
@@ -10,6 +10,7 @@ export const streetViewUrl = (lat: number, lng: number) =>
 export class Explorer {
   private readonly map: L.Map
   private dropping = false
+  private next: Promise<{lat: number; lng: number}> | null = null
   private readonly dot = L.circleMarker([0, 0], {radius: 9, color: '#fff', weight: 3, fillColor: '#d3352b', fillOpacity: 1})
 
   constructor(
@@ -74,10 +75,35 @@ export class Explorer {
     this.map.invalidateSize()
     this.changed()
   }
-  random() {
+  /** A random covered place anywhere; from a fixed list if coverage cannot be read. */
+  private async findRandom() {
+    if (canvasReadable())
+      try {
+        const spot = await randomCovered(loadTile)
+        if (spot) return spot
+      } catch {
+        /* coverage did not load */
+      }
     const [, lat, lng] = SPOTS[Math.floor(Math.random() * SPOTS.length)]!
-    this.map.setView([lat, lng], 16)
-    this.open(lat, lng)
+    return {lat, lng}
+  }
+  /** Look for the next random spot ahead of time, so that the button reacts at once. */
+  prepareRandom() {
+    this.next ??= this.findRandom()
+  }
+  async random() {
+    if (this.dropping) return
+    this.dropping = true
+    try {
+      this.prepareRandom()
+      const {lat, lng} = await this.next!
+      this.next = null
+      this.map.setView([lat, lng], 15)
+      this.open(lat, lng)
+      this.prepareRandom()
+    } finally {
+      this.dropping = false
+    }
   }
   async search(query: string) {
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`

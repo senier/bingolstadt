@@ -1,6 +1,7 @@
 import {joinRoom, type MessageAction, type RequestAction, type SharedState, type UserState} from 'trystero'
 import {APP_ID, MAX_PLAYERS, RELAY_URLS, TURN_SERVERS} from './config'
 import type {Finds, Game, Votes} from './game'
+import {toIdeas, type Ideas} from './ideas'
 
 export type Profile = {name: string}
 type ImageMeta = {id: string}
@@ -18,6 +19,7 @@ export class Net {
   readonly names = new Map<string, string>()
   readonly finds = new Map<string, Finds>()
   readonly votes = new Map<string, Votes>()
+  readonly ideas = new Map<string, Ideas>()
   readonly images = new Map<string, string>()
   private readonly blobs = new Map<string, Blob>()
   private readonly wanted = new Set<string>()
@@ -26,6 +28,7 @@ export class Net {
   private readonly profile: UserState<Profile | null>
   private readonly findState: UserState<Finds | null>
   private readonly voteState: UserState<Votes | null>
+  private readonly ideaState: UserState<Ideas | null>
   private readonly image: MessageAction<Blob | ArrayBuffer>
   private readonly fetchImage: RequestAction<string, ArrayBuffer | null>
   private readonly time: RequestAction<null, number>
@@ -48,6 +51,7 @@ export class Net {
     this.profile = this.room.makeUserState<Profile>('profile')
     this.findState = this.room.makeUserState<Finds>('finds')
     this.voteState = this.room.makeUserState<Votes>('votes')
+    this.ideaState = this.room.makeUserState<Ideas>('ideas')
     this.image = this.room.makeAction<Blob | ArrayBuffer>('image')
     this.fetchImage = this.room.makeAction<string, ArrayBuffer | null>('fetch', {kind: 'request'})
     this.time = this.room.makeAction<null, number>('time', {kind: 'request'})
@@ -62,6 +66,7 @@ export class Net {
     mirror(this.profile, this.names, p => String(p.name).slice(0, 24))
     mirror(this.findState, this.finds, f => f)
     mirror(this.voteState, this.votes, v => v)
+    mirror(this.ideaState, this.ideas, toIdeas)
 
     this.image.onReceive(({byteLength}) => byteLength < 3_000_000)
     this.image.onMessage((data, {metadata}) => {
@@ -107,6 +112,7 @@ export class Net {
   setName = (name: string) => this.profile.set({name})
   setFinds = (f: Finds) => this.findState.set(f)
   setVotes = (v: Votes) => this.voteState.set(v)
+  setIdeas = (i: Ideas) => this.ideaState.set(i)
 
   /** Current time on the host's clock. */
   now = () => Date.now() + (this.game?.host === this.me ? 0 : this.offset)
