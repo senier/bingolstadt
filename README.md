@@ -14,7 +14,8 @@ talk directly to each other.
 2. The host edits the prompts and the length of the round, then starts it.
 3. Click a blue line on the map, search for a place or try a random spot. A click near a line drops
    you on it. Walk around, then click a prompt to take a picture. The first time, the browser asks
-   to share **this tab** (Chrome, Edge) or a window (Firefox: pick **this browser window** and keep it in front).
+   to share **this tab** (Chrome, Edge) or something else (Firefox and relatives: pick the entry that starts with **👉 SHARE THIS**). A test
+   picture checks the choice at once, and you can choose again if it was wrong.
 4. When time is up, everyone votes. A picture needs more than half the votes to stay.
 5. Each picture that stays is worth one point, or two if the host gives an extra point.
 

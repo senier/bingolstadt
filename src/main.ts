@@ -6,6 +6,7 @@ import {Explorer} from './map'
 import {Net, newRoomCode, parseRoomCode} from './net'
 import {pickPrompts} from './prompts'
 import * as shot from './screenshot'
+import {TARGET_LABEL, setTitle} from './title'
 
 const app = document.getElementById('app')!
 const load = <T>(key: string): T | null => {
@@ -35,6 +36,36 @@ const attempt = async (f: () => unknown) => {
     await f()
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e))
+  }
+}
+
+/** Tells the player that the wrong thing was shared. Resolves to true to pick again. */
+const askAgain = (problem: string) =>
+  new Promise<boolean>(resolve => {
+    const answer = (again: boolean) => () => {
+      dialog.remove()
+      resolve(again)
+    }
+    const dialog = h(
+      'dialog',
+      {oncancel: answer(false)},
+      h('h2', {}, 'Please choose again'),
+      h('p', {}, problem),
+      h('p', {}, shot.sharesTab ? 'Choose “This tab” in the next dialog.' : `In the next dialog, choose the entry that starts with “${TARGET_LABEL}”, and keep this window visible while you play.`),
+      h('div', {className: 'row'}, h('button', {className: 'primary', onclick: answer(true)}, 'Choose again'), h('button', {onclick: answer(false)}, 'Not now'))
+    )
+    document.body.append(dialog)
+    dialog.showModal()
+  })
+/** Turn pictures on, asking again until the right window was picked or the player gives up. */
+const enablePictures = async (problem?: string): Promise<boolean> => {
+  if (problem && !(await askAgain(problem))) return false
+  try {
+    await shot.enable()
+    return true
+  } catch (e) {
+    if (e instanceof shot.WrongTarget) return enablePictures(e.message)
+    throw e
   }
 }
 
@@ -159,7 +190,7 @@ const play = async (code: string, name: string, creating: boolean) => {
     attempt(async () => {
       const g = net.game
       if (!g || busy >= 0) return
-      if (!shot.ready()) await shot.enable()
+      if (!shot.ready() && !(await enablePictures())) return
       if (!explorer.inStreetView) return toast('Open Street View first: click a blue line on the map.')
       if (g.phase !== 'play' || net.now() >= g.endsAt) return
       busy = prompt
@@ -172,6 +203,10 @@ const play = async (code: string, name: string, creating: boolean) => {
         const items = finds.round === g.round ? finds.items : {}
         finds = {round: g.round, items: {...items, [prompt]: {id, at}}}
         await Promise.all([net.setFinds(finds), net.shareImage(id, blob)])
+      } catch (e) {
+        if (!(e instanceof shot.WrongTarget)) throw e
+        shot.stop()
+        void attempt(() => enablePictures(e.message))
       } finally {
         busy = -1
         render()
@@ -220,12 +255,12 @@ const play = async (code: string, name: string, creating: boolean) => {
     h('div', {className: 'warn'}, h('p', {}, 'The host is gone.'), h('button', {onclick: () => attempt(takeOver)}, 'Take over as host'))
   const enableButton = () =>
     (shot.ready()
-      ? h('p', {className: 'ok'}, 'Pictures are on.')
+      ? h('p', {className: 'ok'}, 'Pictures are on. The test picture worked.')
       : h(
           'div',
           {className: 'note'},
-          h('p', {}, shot.sharesTab ? 'Your browser will ask to share this tab. Only the Street View area is ever pictured, and only when you click a prompt.' : 'Your browser will ask to share a window. Pick this browser window and keep it in front. Only the Street View area is ever pictured, and only when you click a prompt.'),
-          h('button', {onclick: () => attempt(shot.enable)}, 'Turn on pictures')
+          h('p', {}, shot.sharesTab ? 'Your browser will ask to share this tab. Only the Street View area is ever pictured, and only when you click a prompt.' : `Your browser will ask what to share. Choose the entry that starts with “${TARGET_LABEL}” and keep this window visible. Only the Street View area is ever pictured, and only when you click a prompt.`),
+          h('button', {onclick: () => attempt(() => enablePictures())}, 'Turn on pictures')
         ))
 
   const renderSide = (g: G.Game | null) => {
@@ -390,7 +425,7 @@ const play = async (code: string, name: string, creating: boolean) => {
       if (phase === 'lobby') net.clearImages()
       if (phase !== 'play') frame.removeAttribute('src')
       previous = step
-      document.title = APP_NAME
+      setTitle(APP_NAME)
     }
     if (g && g.host !== hostSeen && net.online(g.host)) {
       hostSeen = g.host
@@ -423,7 +458,7 @@ const play = async (code: string, name: string, creating: boolean) => {
     if (timer) {
       timer.textContent = G.clock(left)
       timer.classList.toggle('late', left < 60_000)
-      document.title = `${G.clock(left)} · ${APP_NAME}`
+      setTitle(`${G.clock(left)} · ${APP_NAME}`)
     }
     // Give last-second finds a moment to arrive before freezing the list.
     if (isHost() && left < -2000 && ending !== g.round) {

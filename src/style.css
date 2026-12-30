@@ -109,3 +109,7 @@ th + th, td + td { text-align: right; font-variant-numeric: tabular-nums; }
   .game { grid-template-columns: 1fr; grid-template-rows: auto minmax(60vh, 1fr); height: auto; min-height: 100vh; }
   aside { border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+dialog { border: 0; border-radius: 12px; padding: 1.5rem; max-width: 28rem; box-shadow: 0 10px 40px #0005; }
+dialog > * + * { margin-top: 0.8rem; }
+dialog::backdrop { background: #0008; }

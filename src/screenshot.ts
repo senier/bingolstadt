@@ -6,11 +6,12 @@
  * - Chromium shares this very tab. A capture handle proves it is the right one. (Chrome's own
  *   region cropping is avoided on purpose: applied while the stream starts, it stalled the
  *   video in about half of all attempts.)
- * - Firefox and others can only share a window. Coloured corner markers around the frame show
- *   where it is and that the right window was picked. See markers.ts.
+ * - Firefox and others do not say what was shared. Coloured corner markers around the frame show
+ *   where it is; a test picture right after sharing makes sure they are visible. See markers.ts.
  */
 import {canvasReadable} from './coverage'
 import {locate} from './markers'
+import {markAsTarget} from './title'
 
 type HandledTrack = MediaStreamTrack & {getCaptureHandle?(): {handle?: string} | null}
 type HandleDevices = MediaDevices & {
@@ -25,7 +26,7 @@ let video: HTMLVideoElement | null = null
 const listeners = new Set<() => void>()
 
 export const supported = !!devices?.getDisplayMedia && matchMedia('(pointer: fine)').matches
-/** True where the player shares a tab, false where it is the whole window. */
+/** True where the browser can prove that this tab was shared, false where only the markers can. */
 export const sharesTab = !!devices?.setCaptureHandleConfig
 if (supported && sharesTab) devices!.setCaptureHandleConfig!({handle, permittedOrigins: [location.origin]})
 export const ready = () => track?.readyState === 'live'
@@ -51,7 +52,7 @@ const firstFrame = async (v: HTMLVideoElement) => {
   let on = false
   const blink = setInterval(() => (pixel.style.background = (on = !on) ? '#000' : '#fff'), 100)
   try {
-    await Promise.race([v.play(), sleep(5000).then(() => Promise.reject(new Error('Sharing did not start. Please try again.')))])
+    await Promise.race([v.play(), sleep(5000).then(() => Promise.reject(new WrongTarget('No picture arrived from what you shared.')))])
   } finally {
     clearInterval(blink)
     pixel.remove()
@@ -93,12 +94,29 @@ const waitFor = async (el: Element, ms: number): Promise<Region> => {
     const r = find(video, el)
     if (r) return r
     if (performance.now() > deadline)
-      throw new Error(
-        sharesTab
-          ? 'No picture arrived. Please try again.'
-          : 'The game is not visible in the shared picture. Please share this browser window and keep it in front.'
-      )
+      throw sharesTab
+        ? new Error('No picture arrived. Please try again.')
+        : new WrongTarget('The game is not visible in what you shared.')
     await sleep(80)
+  }
+}
+
+/** Something else than this game was shared. The player should pick again. */
+export class WrongTarget extends Error {}
+
+/** Take a test picture right away: put the markers on screen and look for them. */
+const testCapture = async () => {
+  const probe = document.createElement('div')
+  probe.className = 'marked probe'
+  const inner = document.createElement('div')
+  inner.className = 'framed'
+  inner.textContent = 'Taking a test picture…'
+  probe.append(inner, ...markers())
+  document.body.append(probe)
+  try {
+    await waitFor(inner, 4000)
+  } finally {
+    probe.remove()
   }
 }
 
@@ -107,44 +125,34 @@ export const enable = async () => {
   if (ready()) return
   if (!supported) throw new Error('This browser cannot take pictures.')
   if (!sharesTab && !canvasReadable()) throw new Error(canvasHint)
-  let stream: MediaStream
+  const unmark = markAsTarget()
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
-      video: sharesTab ? {displaySurface: 'browser'} : true,
-      audio: false,
-      ...(sharesTab ? {preferCurrentTab: true, selfBrowserSurface: 'include'} : {})
-    } as DisplayMediaStreamOptions)
-  } catch {
-    throw new Error('Sharing was not allowed, so pictures are off.')
-  }
-  track = stream.getVideoTracks()[0] as HandledTrack
-  track.addEventListener('ended', stop)
-  try {
+    await sleep(300) // let the window manager notice the new title before the dialog lists it
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: sharesTab ? {displaySurface: 'browser'} : true,
+        audio: false,
+        ...(sharesTab ? {preferCurrentTab: true, selfBrowserSurface: 'include'} : {})
+      } as DisplayMediaStreamOptions)
+    } catch {
+      throw new Error('Sharing was not allowed, so pictures are off.')
+    }
+    track = stream.getVideoTracks()[0] as HandledTrack
+    track.addEventListener('ended', stop)
     if (sharesTab && track.getCaptureHandle?.()?.handle !== handle)
-      throw new Error('Please share this tab, not another tab, window or screen.')
+      throw new WrongTarget('You shared something else, not this tab.')
     const v = document.createElement('video')
     v.muted = true
     v.srcObject = stream
     await firstFrame(v)
     video = v
-    if (!sharesTab) {
-      // Show the markers once to make sure this window was picked.
-      const probe = document.createElement('div')
-      probe.className = 'marked probe'
-      const inner = document.createElement('div')
-      inner.className = 'framed'
-      inner.textContent = 'Checking the shared window…'
-      probe.append(inner, ...markers())
-      document.body.append(probe)
-      try {
-        await waitFor(inner, 5000)
-      } finally {
-        probe.remove()
-      }
-    }
+    if (!sharesTab) await testCapture()
   } catch (e) {
     stop()
     throw e
+  } finally {
+    unmark()
   }
   changed()
 }
