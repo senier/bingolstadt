@@ -93,8 +93,9 @@ const REGIONS: [number, number, number, number][] = [
  */
 export const randomCovered = async (tile: TileSource, random = Math.random): Promise<LatLng | null> => {
   const DETAIL = 13 // one tile is a few kilometres: a village or a district
+  // Chosen once for all candidates: comparing across continents would favour well-mapped Europe.
+  const [s, n, w, e] = REGIONS[Math.floor(random() * REGIONS.length)]!
   const candidate = async () => {
-    const [s, n, w, e] = REGIONS[Math.floor(random() * REGIONS.length)]!
     // Even spread on the globe rather than on the map, which stretches the far north.
     const sin = (d: number) => Math.sin((d * Math.PI) / 180)
     const lat = (Math.asin(sin(s) + random() * (sin(n) - sin(s))) * 180) / Math.PI
@@ -104,7 +105,7 @@ export const randomCovered = async (tile: TileSource, random = Math.random): Pro
     const alpha = await tile(DETAIL, Math.floor(p.x / SIZE), Math.floor(p.y / SIZE))
     return {at, streets: alpha.reduce((sum, a) => sum + (a >= 100 ? 1 : 0), 0)}
   }
-  for (let round = 0; round < 5; round++) {
+  for (let round = 0; round < 8; round++) {
     const found = (await Promise.all(Array.from({length: 8}, candidate))).filter(c => c !== null).slice(0, 4)
     if (!found.length) continue
     const pick = random() < 1 / 3 ? found[0]! : found.reduce((a, b) => (b.streets > a.streets ? b : a))

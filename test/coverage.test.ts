@@ -73,4 +73,15 @@ it('finds random places on real streets, spread over the world', async () => {
   expect(spots.every(s => s !== null)).toBe(true)
   expect(new Set(spots.map(s => `${s!.lat > 0}${Math.floor(s!.lng / 60)}`)).size).toBeGreaterThan(4)
 })
+it('does not favour the best-mapped continent', async () => {
+  // Europe is fully covered; elsewhere there are only sparse streets.
+  const world: TileSource = async (z, tx, ty) => {
+    const {lat, lng} = toLatLng((tx + 0.5) * 256, (ty + 0.5) * 256, z)
+    const europe = lat > 36 && lat < 70 && lng > -10 && lng < 40
+    return new Uint8Array(65536).map((_, i) => (europe || i % 32 < 2 ? 255 : 0))
+  }
+  const spots = await Promise.all(Array.from({length: 120}, () => randomCovered(world)))
+  const inEurope = spots.filter(s => s && s.lat > 36 && s.lng > -10 && s.lng < 40).length
+  expect(inEurope).toBeLessThan(45) // 20 expected
+})
 it('gives up when nothing is covered', async () => expect(await randomCovered(async () => new Uint8Array(65536))).toBeNull())
