@@ -82,12 +82,13 @@ const home = () => {
       {className: 'home'},
       sign(APP_NAME),
       h('p', {className: 'lead'}, 'Everyone gets the same list. Find each thing somewhere in Street View before time runs out, then judge each other’s finds.'),
-      form,
-      !shot.supported && h('p', {className: 'warn'}, 'You can watch and vote in this browser, but taking pictures needs desktop Chrome, Edge or another Chromium browser.'),
+      shot.supported
+        ? form
+        : h('p', {className: 'warn'}, `${APP_NAME} cannot run in this browser, because it has no way to take pictures. Please open the link on a computer in Chrome, Edge or Firefox.`),
       footer()
     )
   )
-  name.focus()
+  if (shot.supported) name.focus()
 }
 
 const play = async (code: string, name: string, creating: boolean) => {
@@ -134,12 +135,13 @@ const play = async (code: string, name: string, creating: boolean) => {
   const side = h('aside', {})
   const mapEl = h('div', {id: 'map'})
   const frame = h('iframe', {title: 'Street View', hidden: true, allow: 'fullscreen'})
-  const view = h('div', {id: 'view'}, mapEl, frame)
+  const view = h('div', {id: 'view', className: 'framed'}, mapEl, frame)
+  const viewFrame = shot.sharesTab ? view : h('div', {className: 'marked'}, view, ...shot.markers())
   const bar = h('div', {className: 'bar'})
-  const stage = h('div', {id: 'stage'}, bar, view)
+  const stage = h('div', {id: 'stage'}, bar, viewFrame)
   const board = h('div', {id: 'board'})
   app.replaceChildren(h('div', {className: 'game'}, side, stage, board))
-  const explorer = new Explorer(mapEl, frame, changed)
+  const explorer = new Explorer(mapEl, frame, changed, toast)
   const sideView = section(side)
   const barView = section(bar)
   const boardView = section(board)
@@ -158,7 +160,7 @@ const play = async (code: string, name: string, creating: boolean) => {
       const g = net.game
       if (!g || busy >= 0) return
       if (!shot.ready()) await shot.enable()
-      if (!explorer.inStreetView) return toast('Open Street View first: click a street on the map.')
+      if (!explorer.inStreetView) return toast('Open Street View first: click a blue line on the map.')
       if (g.phase !== 'play' || net.now() >= g.endsAt) return
       busy = prompt
       render()
@@ -217,13 +219,12 @@ const play = async (code: string, name: string, creating: boolean) => {
     !net.online(g.host) &&
     h('div', {className: 'warn'}, h('p', {}, 'The host is gone.'), h('button', {onclick: () => attempt(takeOver)}, 'Take over as host'))
   const enableButton = () =>
-    shot.supported &&
     (shot.ready()
       ? h('p', {className: 'ok'}, 'Pictures are on.')
       : h(
           'div',
           {className: 'note'},
-          h('p', {}, 'Your browser will ask to share this tab. Only the Street View area is ever pictured, and only when you click a prompt.'),
+          h('p', {}, shot.sharesTab ? 'Your browser will ask to share this tab. Only the Street View area is ever pictured, and only when you click a prompt.' : 'Your browser will ask to share a window. Pick this browser window and keep it in front. Only the Street View area is ever pictured, and only when you click a prompt.'),
           h('button', {onclick: () => attempt(shot.enable)}, 'Turn on pictures')
         ))
 
@@ -260,7 +261,7 @@ const play = async (code: string, name: string, creating: boolean) => {
             return h(
               'li',
               {className: f ? 'found' : ''},
-              h('button', {className: 'prompt', disabled: busy >= 0 || !shot.supported, title: f ? 'Click to replace your picture' : 'Click to take a picture', onclick: () => capture(i)}, img && h('img', {src: img, alt: 'Your picture'}), h('span', {}, p), busy === i && h('small', {}, 'Saving…')),
+              h('button', {className: 'prompt', disabled: busy >= 0, title: f ? 'Click to replace your picture' : 'Click to take a picture', onclick: () => capture(i)}, img && h('img', {src: img, alt: 'Your picture'}), h('span', {}, p), busy === i && h('small', {}, 'Saving…')),
               !!f && h('button', {className: 'quiet', 'aria-label': `Remove your picture of ${p}`, onclick: () => discard(i)}, '✕')
             )
           })
@@ -407,7 +408,7 @@ const play = async (code: string, name: string, creating: boolean) => {
         explorer.inStreetView && h('button', {onclick: () => explorer.showMap()}, 'Back to the map'),
         h('form', {onsubmit: (e: Event) => { e.preventDefault(); void attempt(async () => { if (query.value.trim() && !(await explorer.search(query.value.trim()))) toast('No such place found.') }) }}, query, h('button', {}, 'Go')),
         h('button', {onclick: () => explorer.random()}, 'Random spot'),
-        h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture. No arrows to walk? Go back and click a street nearby.' : 'Click a street to drop in.')
+        h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture. No arrows to walk? Go back and click a street nearby.' : 'Street View is available on the blue lines.')
       ])
     }
   }

@@ -1,5 +1,6 @@
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import {COVERAGE_HOSTS, COVERAGE_MAX_ZOOM, COVERAGE_URL, canvasReadable, loadTile, nearestCovered} from './coverage'
 import {SPOTS} from './spots'
 
 /** Google's undocumented keyless Street View embed. If it ever stops working, replace it here. */
@@ -8,27 +9,56 @@ export const streetViewUrl = (lat: number, lng: number) =>
 
 export class Explorer {
   private readonly map: L.Map
+  private dropping = false
   private readonly dot = L.circleMarker([0, 0], {radius: 9, color: '#fff', weight: 3, fillColor: '#d3352b', fillOpacity: 1})
 
   constructor(
     private readonly mapEl: HTMLElement,
     private readonly frame: HTMLIFrameElement,
-    private readonly changed: () => void
+    private readonly changed: () => void,
+    private readonly notify: (msg: string) => void
   ) {
     this.map = L.map(mapEl, {worldCopyJump: true, minZoom: 2}).setView([48.7636, 11.4249], 5)
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }).addTo(this.map)
-    this.map.on('click', e => {
-      const p = e.latlng.wrap()
-      this.open(p.lat, p.lng)
-    })
+    L.tileLayer(COVERAGE_URL, {
+      subdomains: COVERAGE_HOSTS,
+      maxNativeZoom: COVERAGE_MAX_ZOOM,
+      maxZoom: 19,
+      crossOrigin: 'anonymous',
+      opacity: 0.8,
+      attribution: 'Street View coverage &copy; Google'
+    }).addTo(this.map)
+    this.map.on('click', e => void this.drop(e.latlng.wrap()))
     new ResizeObserver(() => this.map.invalidateSize()).observe(mapEl)
   }
 
   get inStreetView() {
     return !this.frame.hidden
+  }
+  /** Go to the covered street nearest to a click, or stay on the map if there is none. */
+  private async drop(at: L.LatLng) {
+    if (this.dropping) return
+    this.dropping = true
+    this.mapEl.classList.add('busy')
+    try {
+      // If coverage cannot be read, trust the click: the blue lines are still visible.
+      let spot: {lat: number; lng: number} | null = at
+      if (canvasReadable())
+        try {
+          spot = await nearestCovered(loadTile, at, this.map.getZoom())
+        } catch {
+          /* coverage did not load */
+        }
+      if (this.mapEl.hidden) return
+      if (spot) this.open(spot.lat, spot.lng)
+      else this.notify('No Street View there. Click on or near a blue line.')
+    } finally {
+      this.dropping = false
+      this.mapEl.classList.remove('busy')
+    }
   }
   open(lat: number, lng: number) {
     this.dot.setLatLng([lat, lng]).addTo(this.map)

@@ -45,6 +45,7 @@ footer { font-size: 0.85rem; color: var(--soft); }
 .game { display: grid; grid-template-columns: 20rem minmax(0, 1fr); height: 100vh; }
 aside { border-right: 1px solid var(--line); padding: 1rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.9rem; }
 aside footer { margin-top: auto; }
+#stage > #view { position: relative; }
 #stage { display: none; grid-template-rows: auto minmax(0, 1fr); }
 .play #stage { display: grid; }
 .play #board { display: none; }
@@ -53,7 +54,19 @@ aside footer { margin-top: auto; }
 #board > .primary { width: auto; align-self: flex-start; padding: 0.7em 1.6em; }
 .bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
 .bar form { display: flex; gap: 0.35rem; }
-#view { position: relative; isolation: isolate; overflow: hidden; background: #ddd; }
+#view { isolation: isolate; overflow: hidden; background: #ddd; }
+/* Corner markers for browsers that share the whole window: see markers.ts. */
+.marked { position: relative; background: var(--ink); }
+.marked > .framed { position: absolute; inset: 14px; }
+.mark { position: absolute; width: 14px; height: 14px; background: #0f0; }
+.mark.tl, .mark.br { background: #f0f; }
+.mark.tl, .mark.tr { top: 0; }
+.mark.bl, .mark.br { bottom: 0; }
+.mark.tl, .mark.bl { left: 0; }
+.mark.tr, .mark.br { right: 0; }
+.probe { position: fixed; z-index: 3000; width: 348px; height: 188px; left: calc(50% - 174px); top: calc(50% - 94px); }
+.probe .framed { background: var(--card); display: grid; place-items: center; }
+#map.busy, #map.busy .leaflet-interactive { cursor: progress; }
 #view > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
 .timer { font-size: 3rem; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }

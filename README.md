@@ -12,18 +12,21 @@ talk directly to each other.
 
 1. Create a room and send your friends the invitation link. Anyone with the link can join.
 2. The host edits the prompts and the length of the round, then starts it.
-3. Click a street on the map, search for a place or try a random spot. Walk around, then click a
-   prompt to take a picture. The first time, the browser asks to share **this tab**.
+3. Click a blue line on the map, search for a place or try a random spot. A click near a line drops
+   you on it. Walk around, then click a prompt to take a picture. The first time, the browser asks
+   to share **this tab** (Chrome, Edge) or a window (Firefox: pick **this browser window** and keep it in front).
 4. When time is up, everyone votes. A picture needs more than half the votes to stay.
 5. Each picture that stays is worth one point, or two if the host gives an extra point.
 
-Taking pictures needs desktop Chrome, Edge or another Chromium browser. Other browsers can join
-and vote.
+You need a computer with Chrome, Edge, Firefox or a browser based on them. Firefox variants with
+strong fingerprinting protection, such as LibreWolf, ask once to allow canvas access. Browsers that
+cannot take pictures are turned away on the start page.
 
 ## Things to know
 
-- **Street View may stop working.** The page uses an undocumented Google address that needs no
-  key, and Google may change or block it. It is isolated in `src/map.ts`.
+- **Street View may stop working.** The page uses two undocumented Google addresses that need no
+  key, and Google may change or block them: Street View itself (`src/map.ts`) and the blue lines
+  (`src/coverage.ts`). Without the lines, clicks still open Street View where there is any.
 - **Some players may not connect.** A strict network or VPN can block direct connections. A TURN
   server in `src/config.ts` fixes that. The file is public, so only add credentials that may be.
 - **It is made for friends.** The host is trusted, and a modified browser could cheat.
@@ -50,6 +53,8 @@ Every push to `main` runs the rule tests, builds the page and deploys it to GitH
 | `src/game.ts` | Rules and scoring, without network or page code |
 | `src/net.ts` | Rooms, shared state and pictures over [Trystero](https://github.com/dmotz/trystero) |
 | `src/screenshot.ts` | Taking pictures of the Street View area |
+| `src/markers.ts` | Finding that area in a shared window (Firefox) |
+| `src/coverage.ts` | Where Street View exists, and the nearest street to a click |
 | `src/map.ts` | Map, search and Street View |
 | `src/main.ts` | Interface |
 | `src/prompts.ts` | The list of things to find |

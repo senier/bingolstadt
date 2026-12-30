@@ -2,6 +2,7 @@
 // and a stand-in for Street View. Run: npm run e2e  (CHROME=/path/to/chrome, HEADED needs a display)
 import assert from 'node:assert/strict'
 import {mkdirSync, rmSync} from 'node:fs'
+import {crc32, deflateSync} from 'node:zlib'
 import {chromium} from 'playwright'
 import {build, preview} from 'vite'
 import {WebSocketServer} from 'ws'
@@ -34,6 +35,29 @@ const out = 'test/out'
 rmSync(out, {recursive: true, force: true})
 mkdirSync(out, {recursive: true})
 
+// Stand-in for Google's coverage: one north-south street at 11.6° E, everywhere on Earth.
+const STREET = 11.6
+const png = columns => {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc32(body), body.length + 4)
+    return out
+  }
+  const head = Buffer.from([0, 0, 1, 0, 0, 0, 1, 0, 8, 6, 0, 0, 0])
+  const row = Buffer.alloc(1 + 256 * 4)
+  for (const x of columns) row.set([60, 110, 230, 255], 1 + x * 4)
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(256).fill(row)))), chunk('IEND', Buffer.alloc(0))])
+}
+const coverage = r => {
+  const q = new URL(r.request().url()).searchParams
+  const at = ((STREET + 180) / 360) * 256 * 2 ** Number(q.get('z')) - Number(q.get('x')) * 256
+  const columns = [-2, -1, 0, 1, 2].map(d => Math.floor(at) + d).filter(x => x >= 0 && x < 256)
+  return r.fulfill({contentType: 'image/png', headers: {'access-control-allow-origin': '*'}, body: png(columns)})
+}
+
 const browsers = []
 const player = async (name, url) => {
   const b = await chromium.launch({
@@ -48,6 +72,7 @@ const player = async (name, url) => {
     const hue = Math.round((Number(lat) + 90) * 7) % 360
     return r.fulfill({contentType: 'text/html', body: `<body style="margin:0;background:hsl(${hue} 80% 45%);color:#fff;font:700 60px sans-serif;display:grid;place-items:center;height:100vh">${name} ${lat}`})
   })
+  await ctx.route(/^https:\/\/mt\d\.google\.com\/vt/, coverage)
   await ctx.route('https://tile.openstreetmap.org/**', r => r.abort())
   const p = await ctx.newPage()
   await p.addInitScript(() => new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => n.className === 'toast' && console.info('toast:', n.textContent)))).observe(document, {childList: true, subtree: true}))
@@ -96,6 +121,20 @@ try {
 
   await click(anna, 'Start the round')
   for (const p of [anna, ben, cem]) await p.locator('#timer').waitFor()
+
+  // Clicking the map: snap to the street if it is near, stay on the map if it is not.
+  const map = await anna.locator('#map').boundingBox()
+  const middle = {x: map.x + map.width / 2, y: map.y + map.height / 2}
+  await anna.mouse.click(middle.x - 200, middle.y)
+  await seen(anna, 'No Street View there')
+  assert.equal(await anna.locator('iframe').isVisible(), false)
+  await snap(anna, '2-map')
+  await anna.mouse.click(middle.x + 20, middle.y + 30)
+  await anna.locator('iframe').waitFor({timeout: 5000})
+  const lng = Number(new URL(await anna.locator('iframe').getAttribute('src')).searchParams.get('cbll').split(',')[1])
+  assert.ok(Math.abs(lng - STREET) < 0.0001, `dropped at ${lng}, street at ${STREET}`)
+  console.log('ok  map clicks snap to the nearest street or are refused')
+
   await shoot(anna, 0)
   await shoot(ben, 0)
   await shoot(ben, 2)
