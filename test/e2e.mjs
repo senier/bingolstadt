@@ -6,6 +6,7 @@ import {crc32, deflateSync} from 'node:zlib'
 import {chromium} from 'playwright'
 import {build, preview} from 'vite'
 import {WebSocketServer} from 'ws'
+import {voiceTest} from './voice.mjs'
 
 // Minimal Nostr relay: enough to introduce the browsers to each other.
 const subs = new Map()
@@ -59,14 +60,14 @@ const coverage = r => {
 }
 
 const browsers = []
-const player = async (name, url) => {
+const player = async (name, url, mic = false) => {
   const b = await chromium.launch({
     executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
     headless: !process.env.HEADED,
-    args: ['--no-sandbox', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--auto-accept-this-tab-capture', '--auto-select-tab-capture-source-by-title=Bingolstadt', '--disable-features=WebRtcHideLocalIpsWithMdns']
+    args: ['--no-sandbox', ...(mic ? ['--use-fake-device-for-media-stream'] : []), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--auto-accept-this-tab-capture', '--auto-select-tab-capture-source-by-title=Bingolstadt', '--disable-features=WebRtcHideLocalIpsWithMdns']
   })
   browsers.push(b)
-  const ctx = await b.newContext({viewport: {width: 1280, height: 800}, permissions: ['clipboard-read', 'clipboard-write']})
+  const ctx = await b.newContext({viewport: {width: 1280, height: 800}, permissions: ['clipboard-read', 'clipboard-write', ...(mic ? ['microphone'] : [])]})
   await ctx.route('https://www.google.com/maps**', r => {
     const [lat] = new URL(r.request().url()).searchParams.get('cbll').split(',')
     const hue = Math.round((Number(lat) + 90) * 7) % 360
@@ -75,7 +76,17 @@ const player = async (name, url) => {
   await ctx.route(/^https:\/\/mt\d\.google\.com\/vt/, coverage)
   await ctx.route('https://tile.openstreetmap.org/**', r => r.abort())
   const p = await ctx.newPage()
+  // The simulated microphone beeps. Noise suppression would fade that out as noise, at random.
+  if (mic) await p.addInitScript(() => {
+    const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getUserMedia = () => get({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}})
+  })
   await p.addInitScript(() => new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => n.className === 'toast' && console.info('toast:', n.textContent)))).observe(document, {childList: true, subtree: true}))
+  if (mic) await p.addInitScript(() => {
+    const all = []
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...a) { super(...a); all.push(this) } }
+    window.dropConnections = () => all.splice(0).forEach(c => c.close())
+  })
   p.on('console', m => m.text().startsWith('toast:') && console.log(`     [${name}]`, m.text()))
   p.on('pageerror', e => console.error(`[${name}]`, e))
   await p.goto(url)
@@ -107,6 +118,10 @@ const shoot = async (p, i) => {
 }
 
 try {
+  if (process.env.ONLY === 'voice') {
+    await voiceTest(player, base, snap)
+    throw 'done'
+  }
   const anna = await player('Anna', base)
   await seen(anna, 'Round 1')
   await snap(anna, '1-lobby')
@@ -278,12 +293,15 @@ try {
   await hana.getByRole('button', {name: 'Host a new game here'}).click({timeout: 20000})
   await seen(gus, 'The host is choosing')
   console.log('ok  room without its creator')
+  await voiceTest(player, base, snap)
   console.log('ALL PASSED')
 } catch (e) {
-  console.error(e)
-  process.exitCode = 1
-  let i = 0
-  for (const b of browsers) for (const c of b.contexts()) for (const p of c.pages()) await snap(p, `fail-${i++}`).catch(() => {})
+  if (e !== 'done') {
+    console.error(e)
+    process.exitCode = 1
+    let i = 0
+    for (const b of browsers) for (const c of b.contexts()) for (const p of c.pages()) await snap(p, `fail-${i++}`).catch(() => {})
+  }
 } finally {
   await Promise.all(browsers.map(b => b.close().catch(() => {})))
   await server.close()

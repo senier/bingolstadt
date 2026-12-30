@@ -124,3 +124,7 @@ dialog::backdrop { background: #0008; }
 .votes-for:disabled { opacity: 1; }
 .soft { color: var(--soft); }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.players li { border-radius: 6px; padding: 0.1rem 0.4rem; margin: 0 -0.4rem; }
+.players .talking { background: var(--yellow); }
+.players .talking small { color: inherit; }

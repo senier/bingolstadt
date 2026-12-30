@@ -144,6 +144,8 @@ const play = async (code: string, name: string, creating: boolean) => {
   let votes: G.Votes = saved.votes ?? {round: 0, items: {}}
   let ideas = toIdeas(saved.ideas)
   await net.setName(name)
+  // After a reload the microphone stays off until the player joins again.
+  await net.leaveVoice()
   if (saved.ideas) await net.setIdeas(ideas)
   if (saved.finds) await net.setFinds(finds)
   if (saved.votes) await net.setVotes(votes)
@@ -245,14 +247,29 @@ const play = async (code: string, name: string, creating: boolean) => {
       ...net.onlineIds().map(id =>
         h(
           'li',
-          {},
+          {'data-player': id},
           h('span', {}, net.nameOf(id), id === net.me && ' (you)'),
+          net.voices.get(id)?.on && h('small', {className: 'mic', role: 'img', 'aria-label': net.voices.get(id)!.muted ? 'in voice chat, muted' : 'in voice chat'}, net.voices.get(id)!.muted ? '🔇' : '🎙️'),
           g?.host === id && h('small', {}, 'host'),
           g?.phase === 'play' &&
             h('small', {}, `${Object.keys(net.finds.get(id)?.round === g.round ? net.finds.get(id)!.items : {}).length}/${g.prompts.length}`),
           !!Object.keys(points).length && h('b', {}, String(points[id]?.points ?? 0))
         )
       )
+    )
+  }
+  const voicePanel = (g: G.Game) => {
+    const {status, hasMic, blocked} = net.voice
+    if (g.phase === 'play') return status.on && h('p', {className: 'soft'}, 'Voice chat is silent during the round.')
+    if (!status.on) return h('button', {title: 'Your browser will ask for the microphone', onclick: () => attempt(() => net.voice.join())}, '🎙️ Join voice chat')
+    return h(
+      'div',
+      {className: 'row voice'},
+      hasMic
+        ? h('button', {'aria-pressed': String(status.muted), onclick: () => attempt(() => net.voice.setMuted(!status.muted))}, status.muted ? 'Unmute' : 'Mute')
+        : h('span', {className: 'soft'}, 'No microphone found, listening only.'),
+      h('button', {onclick: () => attempt(() => net.voice.leave())}, 'Leave voice chat'),
+      blocked && h('p', {className: 'warn'}, 'Your browser blocked the sound. Click anywhere to hear the others.')
     )
   }
   const hostGone = (g: G.Game) =>
@@ -270,7 +287,7 @@ const play = async (code: string, name: string, creating: boolean) => {
 
   const renderSide = (g: G.Game | null) => {
     const online = net.onlineIds()
-    const deps = [g, online, [...net.names], [...net.finds], shot.ready(), busy, Date.now() - joinedAt > 10_000]
+    const deps = [g, online, [...net.names], [...net.finds], [...net.voices], net.voice.status, net.voice.hasMic, net.voice.blocked, shot.ready(), busy, Date.now() - joinedAt > 10_000]
     if (!g) {
       const alone = online.length < 2
       sideView(deps, () => [
@@ -309,6 +326,7 @@ const play = async (code: string, name: string, creating: boolean) => {
         !shot.ready() && enableButton(),
         h('h2', {}, 'Players'),
         players(g),
+        voicePanel(g),
         host && h('button', {onclick: () => attempt(() => net.update(s => ({...s, endsAt: Date.now()})))}, 'End the round now'),
         hostGone(g)
       ])
@@ -318,6 +336,7 @@ const play = async (code: string, name: string, creating: boolean) => {
       sign(APP_NAME),
       h('h2', {}, 'Players'),
       players(g),
+      voicePanel(g),
       online.length < MAX_PLAYERS && h('button', {onclick: invite}, 'Copy invitation link'),
       g.phase === 'lobby' && enableButton(),
       hostGone(g),
@@ -503,6 +522,8 @@ const play = async (code: string, name: string, creating: boolean) => {
       hostSeen = g.host
       void net.syncClock()
     }
+    // No hints during the round: everyone is silent until the voting.
+    net.voice.setOpen(phase === 'lobby' || phase === 'review' || phase === 'score')
     save(store, {game: newest ?? undefined, finds, votes, ideas} satisfies Saved)
     renderSide(g)
     ideaBox.hidden = phase !== 'lobby'
@@ -543,6 +564,14 @@ const play = async (code: string, name: string, creating: boolean) => {
     }
   }, 250)
   setInterval(() => void net.syncClock(), 30_000)
+  setInterval(() => {
+    const talking = net.voice.talking()
+    for (const li of side.querySelectorAll<HTMLElement>('[data-player]')) {
+      const id = li.dataset.player!
+      li.classList.toggle('talking', talking.has(id === net.me ? 'me' : id))
+    }
+  }, 40) // often enough to catch a short word
+  addEventListener('pointerdown', () => net.voice.unblock())
   addEventListener('beforeunload', e => {
     if (net.game?.phase === 'play') e.preventDefault()
   })

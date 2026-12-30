@@ -20,6 +20,9 @@ talk directly to each other.
 4. When time is up, everyone votes. A picture needs more than half the votes to stay.
 5. Each picture that stays is worth one point, or two if the host gives an extra point.
 
+**Voice chat:** click *Join voice chat* to talk in the lobby, while voting and at the scores. Only
+players who joined it hear each other. During a round, all microphones are off. Headphones avoid echo.
+
 You need a computer with Chrome, Edge, Firefox or a browser based on them. Firefox variants with
 strong fingerprinting protection, such as LibreWolf, ask once to allow canvas access. Browsers that
 cannot take pictures are turned away on the start page.
@@ -59,5 +62,6 @@ Every push to `main` runs the rule tests, builds the page and deploys it to GitH
 | `src/coverage.ts` | Where Street View exists, and the nearest street to a click |
 | `src/map.ts` | Map, search and Street View |
 | `src/main.ts` | Interface |
+| `src/voice.ts` | Voice chat |
 | `src/ideas.ts` | Players' suggestions and votes |
 | `src/prompts.ts` | The list of things to find |

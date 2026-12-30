@@ -2,6 +2,7 @@ import {joinRoom, type MessageAction, type RequestAction, type SharedState, type
 import {APP_ID, MAX_PLAYERS, RELAY_URLS, TURN_SERVERS} from './config'
 import type {Finds, Game, Votes} from './game'
 import {toIdeas, type Ideas} from './ideas'
+import {Voice, toVoiceStatus, type VoiceStatus} from './voice'
 
 export type Profile = {name: string}
 type ImageMeta = {id: string}
@@ -16,10 +17,13 @@ export const parseRoomCode = (text: string) => /(?:^|#)([a-z0-9]{8})\.([a-z0-9]{
 
 export class Net {
   me = ''
+  private peerId = ''
   readonly names = new Map<string, string>()
   readonly finds = new Map<string, Finds>()
   readonly votes = new Map<string, Votes>()
   readonly ideas = new Map<string, Ideas>()
+  readonly voices = new Map<string, VoiceStatus>()
+  readonly voice: Voice
   readonly images = new Map<string, string>()
   private readonly blobs = new Map<string, Blob>()
   private readonly wanted = new Set<string>()
@@ -29,6 +33,7 @@ export class Net {
   private readonly findState: UserState<Finds | null>
   private readonly voteState: UserState<Votes | null>
   private readonly ideaState: UserState<Ideas | null>
+  private readonly voiceState: UserState<VoiceStatus | null>
   private readonly image: MessageAction<Blob | ArrayBuffer>
   private readonly fetchImage: RequestAction<string, ArrayBuffer | null>
   private readonly time: RequestAction<null, number>
@@ -42,6 +47,9 @@ export class Net {
         appId: APP_ID,
         password,
         maxUsers: MAX_PLAYERS,
+        // One channel for data and voice. Otherwise Firefox opens a second one when voice starts and
+        // reports the connection as "connecting", which Trystero takes for a drop and reconnects.
+        rtcConfig: {bundlePolicy: 'max-bundle'},
         ...(RELAY_URLS.length ? {relayConfig: {urls: RELAY_URLS}} : {}),
         ...(TURN_SERVERS.length ? {turnConfig: TURN_SERVERS} : {})
       },
@@ -52,6 +60,7 @@ export class Net {
     this.findState = this.room.makeUserState<Finds>('finds')
     this.voteState = this.room.makeUserState<Votes>('votes')
     this.ideaState = this.room.makeUserState<Ideas>('ideas')
+    this.voiceState = this.room.makeUserState<VoiceStatus>('voice')
     this.image = this.room.makeAction<Blob | ArrayBuffer>('image')
     this.fetchImage = this.room.makeAction<string, ArrayBuffer | null>('fetch', {kind: 'request'})
     this.time = this.room.makeAction<null, number>('time', {kind: 'request'})
@@ -67,6 +76,7 @@ export class Net {
     mirror(this.findState, this.finds, f => f)
     mirror(this.voteState, this.votes, v => v)
     mirror(this.ideaState, this.ideas, toIdeas)
+    mirror(this.voiceState, this.voices, toVoiceStatus)
 
     this.image.onReceive(({byteLength}) => byteLength < 3_000_000)
     this.image.onMessage((data, {metadata}) => {
@@ -77,8 +87,30 @@ export class Net {
     this.fetchImage.onRequest(async imageId => (await this.blobs.get(imageId)?.arrayBuffer()) ?? null)
     this.time.onRequest(() => Date.now())
 
+    this.voice = new Voice(
+      {
+        peers: () => Object.entries(this.room.getPeers()).map(([peerId, p]) => ({peerId, userId: p.userId})),
+        goesFirst: peerId => this.peerId < peerId,
+        status: id => this.voices.get(id) ?? {on: false, muted: false},
+        announce: s => this.voiceState.set(s),
+        send: (stream, target) => this.room.addStream(stream, {target}),
+        unsend: (stream, target) => this.room.removeStream(stream, {target}),
+        level: (stream, peerId) => {
+          const tracks = stream.getAudioTracks()
+          const receiver = this.room.getPeers()[peerId]?.connection?.getReceivers().find(r => tracks.includes(r.track))
+          return Math.max(0, ...(receiver?.getSynchronizationSources().map(s => s.audioLevel ?? 0) ?? []))
+        }
+      },
+      changed
+    )
+    this.voiceState.onChange(() => this.voice.sync())
+    this.room.onPeerStream((stream, {peerId, userId}) => this.voice.receive(stream, peerId, userId))
+    this.room.onPeerJoin(() => this.voice.sync())
+    this.room.onPeerLeave(() => this.voice.sync())
+
     this.room.onUserJoin(changed)
     this.room.onUserLeave(({userId}) => {
+      this.voices.delete(userId) // whoever comes back has to join the voice chat again
       notify(`${this.nameOf(userId)} left.`)
       changed()
     })
@@ -92,7 +124,9 @@ export class Net {
   }
 
   async init() {
-    this.me = (await this.room.getSelf()).userId
+    const self = await this.room.getSelf()
+    this.me = self.userId
+    this.peerId = self.peerId
   }
 
   get game() {
@@ -113,6 +147,7 @@ export class Net {
   setFinds = (f: Finds) => this.findState.set(f)
   setVotes = (v: Votes) => this.voteState.set(v)
   setIdeas = (i: Ideas) => this.ideaState.set(i)
+  leaveVoice = () => this.voiceState.set({on: false, muted: false})
 
   /** Current time on the host's clock. */
   now = () => Date.now() + (this.game?.host === this.me ? 0 : this.offset)
