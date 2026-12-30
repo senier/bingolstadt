@@ -68,20 +68,25 @@ it('finds nothing without the markers', () => expect(locate(picture(120, 90, 500
 
 it('finds random places on real streets, spread over the world', async () => {
   // A street grid everywhere, drawn 2 pixels wide.
-  const grid: TileSource = async () => new Uint8Array(65536).map((_, i) => (i % 64 < 2 || (i >> 8) % 64 < 2 ? 255 : 0))
+  const streets = new Uint8Array(65536).map((_, i) => (i % 64 < 2 || (i >> 8) % 64 < 2 ? 255 : 0))
+  const grid: TileSource = async () => streets
   const spots = await Promise.all(Array.from({length: 40}, () => randomCovered(grid)))
   expect(spots.every(s => s !== null)).toBe(true)
   expect(new Set(spots.map(s => `${s!.lat > 0}${Math.floor(s!.lng / 60)}`)).size).toBeGreaterThan(4)
 })
 it('does not favour the best-mapped continent', async () => {
   // Europe is fully covered; elsewhere there are only sparse streets.
+  let seed = 1
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647 // same numbers every run
+  const full = new Uint8Array(65536).fill(255)
+  const sparse = new Uint8Array(65536).map((_, i) => (i % 32 < 2 ? 255 : 0))
   const world: TileSource = async (z, tx, ty) => {
     const {lat, lng} = toLatLng((tx + 0.5) * 256, (ty + 0.5) * 256, z)
     const europe = lat > 36 && lat < 70 && lng > -10 && lng < 40
-    return new Uint8Array(65536).map((_, i) => (europe || i % 32 < 2 ? 255 : 0))
+    return europe ? full : sparse
   }
-  const spots = await Promise.all(Array.from({length: 120}, () => randomCovered(world)))
+  const spots = await Promise.all(Array.from({length: 200}, () => randomCovered(world, random)))
   const inEurope = spots.filter(s => s && s.lat > 36 && s.lng > -10 && s.lng < 40).length
-  expect(inEurope).toBeLessThan(45) // 20 expected
-})
+  expect(inEurope).toBeLessThan(55) // about 33 expected
+}, 20_000)
 it('gives up when nothing is covered', async () => expect(await randomCovered(async () => new Uint8Array(65536))).toBeNull())
