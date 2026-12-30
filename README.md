@@ -32,8 +32,10 @@ cannot take pictures are turned away on the start page.
 - **Street View may stop working.** The page uses two undocumented Google addresses that need no
   key, and Google may change or block them: Street View itself (`src/map.ts`) and the blue lines
   (`src/coverage.ts`). Without the lines, clicks still open Street View where there is any.
-- **Some players may not connect.** A strict network or VPN can block direct connections. A TURN
-  server in `src/config.ts` fixes that. The file is public, so only add credentials that may be.
+- **Some players may not connect.** A strict network or VPN can block direct connections. A relay
+  (TURN server) fixes that. Whoever creates the room pastes the login from a provider under
+  *Connection help* on the start page. The invitation link then contains it, so the others need
+  nothing, but anyone with the link could use the relay. Relayed data stays encrypted.
 - **It is made for friends.** The host is trusted, and a modified browser could cheat.
 - **Pictures are kept in memory only** and are dropped when the next round starts. Names, prompts, votes and
   scores are saved in each player's browser so that a reload does not lose the game.
@@ -62,6 +64,7 @@ Every push to `main` runs the rule tests, builds the page and deploys it to GitH
 | `src/coverage.ts` | Where Street View exists, and the nearest street to a click |
 | `src/map.ts` | Map, search and Street View |
 | `src/main.ts` | Interface |
+| `src/relay.ts` | Optional relay for strict networks |
 | `src/voice.ts` | Voice chat |
 | `src/ideas.ts` | Players' suggestions and votes |
 | `src/prompts.ts` | The list of things to find |

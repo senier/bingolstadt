@@ -6,6 +6,7 @@ import {crc32, deflateSync} from 'node:zlib'
 import {chromium} from 'playwright'
 import {build, preview} from 'vite'
 import {WebSocketServer} from 'ws'
+import {relayTest} from './relay.mjs'
 import {voiceTest} from './voice.mjs'
 
 // Minimal Nostr relay: enough to introduce the browsers to each other.
@@ -60,7 +61,7 @@ const coverage = r => {
 }
 
 const browsers = []
-const player = async (name, url, mic = false) => {
+const player = async (name, url, mic = false, {blocked = false, setup} = {}) => {
   const b = await chromium.launch({
     executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
     headless: !process.env.HEADED,
@@ -87,9 +88,14 @@ const player = async (name, url, mic = false) => {
     window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...a) { super(...a); all.push(this) } }
     window.dropConnections = () => all.splice(0).forEach(c => c.close())
   })
+  // Stands for a network that lets no direct connection through.
+  if (blocked) await p.addInitScript(() => {
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({...c, iceTransportPolicy: 'relay'}) } }
+  })
   p.on('console', m => m.text().startsWith('toast:') && console.log(`     [${name}]`, m.text()))
   p.on('pageerror', e => console.error(`[${name}]`, e))
   await p.goto(url)
+  await setup?.(p)
   await p.fill('#name', name)
   await p.click('.card .primary')
   return p
@@ -120,6 +126,10 @@ const shoot = async (p, i) => {
 try {
   if (process.env.ONLY === 'voice') {
     await voiceTest(player, base, snap)
+    throw 'done'
+  }
+  if (process.env.ONLY === 'relay') {
+    await relayTest(player, base, snap)
     throw 'done'
   }
   const anna = await player('Anna', base)
@@ -294,6 +304,7 @@ try {
   await seen(gus, 'The host is choosing')
   console.log('ok  room without its creator')
   await voiceTest(player, base, snap)
+  await relayTest(player, base, snap)
   console.log('ALL PASSED')
 } catch (e) {
   if (e !== 'done') {

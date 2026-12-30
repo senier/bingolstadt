@@ -1,7 +1,8 @@
 import {joinRoom, type MessageAction, type RequestAction, type SharedState, type UserState} from 'trystero'
-import {APP_ID, MAX_PLAYERS, RELAY_URLS, TURN_SERVERS} from './config'
+import {APP_ID, MAX_PLAYERS, RELAY_URLS, STUN_SERVERS} from './config'
 import type {Finds, Game, Votes} from './game'
 import {toIdeas, type Ideas} from './ideas'
+import {unpackRelay, type Relay} from './relay'
 import {Voice, toVoiceStatus, type VoiceStatus} from './voice'
 
 export type Profile = {name: string}
@@ -13,7 +14,11 @@ export const newRoomCode = () => {
     Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(36).padStart(2, '0').slice(-2)).join('')
   return `${part(4)}.${part(12)}`
 }
-export const parseRoomCode = (text: string) => /(?:^|#)([a-z0-9]{8})\.([a-z0-9]{24})$/.exec(text.trim())?.slice(1, 3).join('.') ?? null
+/** An invitation link may also carry a relay login: `#<room>.<secret>~<relay>`. */
+export const parseInvite = (text: string): {code: string; relay: Relay | null} | null => {
+  const m = /(?:^|#)([a-z0-9]{8}\.[a-z0-9]{24})(?:~([\w-]*))?$/.exec(text.trim())
+  return m && {code: m[1]!, relay: m[2] ? unpackRelay(m[2]) : null}
+}
 
 export class Net {
   me = ''
@@ -40,7 +45,7 @@ export class Net {
   /** Host clock minus local clock, in milliseconds. */
   private offset = 0
 
-  constructor(code: string, changed: () => void, notify: (msg: string) => void) {
+  constructor(code: string, relay: Relay | null, changed: () => void, notify: (msg: string) => void) {
     const [id, password] = code.split('.') as [string, string]
     this.room = joinRoom(
       {
@@ -49,9 +54,12 @@ export class Net {
         maxUsers: MAX_PLAYERS,
         // One channel for data and voice. Otherwise Firefox opens a second one when voice starts and
         // reports the connection as "connecting", which Trystero takes for a drop and reconnects.
-        rtcConfig: {bundlePolicy: 'max-bundle'},
+        rtcConfig: {bundlePolicy: 'max-bundle', iceServers: [{urls: STUN_SERVERS}]},
         ...(RELAY_URLS.length ? {relayConfig: {urls: RELAY_URLS}} : {}),
-        ...(TURN_SERVERS.length ? {turnConfig: TURN_SERVERS} : {})
+        // Send all of a player's network addresses together with the offer. Sent one by one, Trystero
+        // drops those that arrive before it has decrypted the offer, and strict networks then fail.
+        trickleIce: false,
+        ...(relay ? {turnConfig: [relay]} : {})
       },
       id
     )
@@ -117,7 +125,10 @@ export class Net {
     this.room.onError(e => {
       if (e.code === 'room-full') notify(`This room is full (${MAX_PLAYERS} players).`)
       else if (e.code === 'peer-connect-failed')
-        notify('Could not connect to one player. A strict network or VPN may be blocking it.')
+        notify(
+          'Could not connect to one player. A strict network or VPN may be blocking it.' +
+            (relay ? '' : ' A new room with a relay can fix this: see “Connection help” on the start page.')
+        )
       else if (e.code === 'relay-failed') console.warn('relay failed', e.message)
       else console.warn(e.code, e.message)
     })

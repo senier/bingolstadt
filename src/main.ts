@@ -4,8 +4,9 @@ import {h, section} from './dom'
 import * as G from './game'
 import {MAX_IDEAS, MAX_IDEA_LENGTH, addIdea, dropPlayed, ideaKey, rankIdeas, toIdeas, toggleIdeaVote, withFavourites, type Ideas} from './ideas'
 import {Explorer} from './map'
-import {Net, newRoomCode, parseRoomCode} from './net'
+import {Net, newRoomCode, parseInvite} from './net'
 import {pickPrompts} from './prompts'
+import {checkRelay, packRelay, parseRelay, testRelay, type Relay} from './relay'
 import * as shot from './screenshot'
 import {TARGET_LABEL, setTitle} from './title'
 
@@ -79,14 +80,62 @@ const footer = () =>
     h('a', {href: 'https://github.com/senier/bingolstadt', target: '_blank', rel: 'noopener'}, 'Source code')
   )
 
+/** Lets whoever creates rooms add a relay for friends who cannot connect directly. */
+const connectionHelp = () => {
+  const box = h('details', {className: 'card help'})
+  const show = (message = '') => {
+    const saved = checkRelay(load('relay'))
+    const text = h('textarea', {id: 'relay', rows: 5, spellcheck: false, autocomplete: 'off', placeholder: '[{ "urls": "turn:…", "username": "…", "credential": "…" }]'})
+    const status = h('p', {role: 'status'}, message)
+    const test = h('button', {type: 'button', className: 'primary'}, saved ? 'Test again' : 'Test and save')
+    test.addEventListener('click', async () => {
+      const relay = saved ?? parseRelay(text.value)
+      if (!relay) return void (status.textContent = 'No relay login found in this text. Paste the whole block, including “urls”, “username” and “credential”.')
+      test.disabled = true
+      status.textContent = 'Testing…'
+      try {
+        await testRelay(relay)
+        save('relay', relay)
+        show('The relay works.')
+      } catch (e) {
+        status.textContent = (e as Error).message
+        test.disabled = false
+      }
+    })
+    box.replaceChildren(
+      h('summary', {}, saved ? 'Connection help: relay is on' : 'Connection help'),
+      ...(saved
+        ? [
+            h('p', {}, `New rooms use ${saved.urls[0]!.split(':')[1]} for players who cannot connect directly. Your friends only need the invitation link.`),
+            h('p', {className: 'soft'}, 'The link contains the relay login, so share it only with friends.'),
+            status,
+            h('div', {className: 'row'}, test, h('button', {type: 'button', onclick: () => (save('relay', null), show('The relay was removed.'))}, 'Remove'))
+          ]
+        : [
+            h('p', {}, 'If a friend cannot connect, a relay (TURN server) can pass the data on. You need a login from a relay provider, for example a free account at ', h('a', {href: 'https://www.metered.ca/tools/openrelay/', target: '_blank', rel: 'noopener'}, 'Metered'), '. Your friends need nothing.'),
+            h('label', {htmlFor: 'relay'}, 'Paste the “ICE servers” block here'),
+            text,
+            status,
+            h('div', {className: 'row'}, test)
+          ])
+    )
+  }
+  show()
+  return box
+}
+
 const home = () => {
   const name = h('input', {id: 'name', maxLength: 24, value: load<string>('name') ?? '', autocomplete: 'nickname', required: true})
-  const code = parseRoomCode(location.hash)
+  const invited = parseInvite(location.hash)
+  const code = invited?.code
   const link = h('input', {id: 'link', placeholder: 'Paste an invitation link'})
-  const go = (room: string, creating: boolean) => {
+  const go = (room: string, inLink: Relay | null, creating: boolean) => {
     save('name', name.value.trim())
-    history.replaceState(null, '', `#${room}`)
-    void play(room, name.value.trim(), creating)
+    // Our own relay login goes into the link only for rooms we create.
+    const own = checkRelay(load('relay'))
+    const shared = creating ? own : inLink
+    history.replaceState(null, '', `#${room}${shared ? `~${packRelay(shared)}` : ''}`)
+    void play(room, shared ?? own, name.value.trim(), creating)
   }
   const form = h(
     'form',
@@ -95,11 +144,11 @@ const home = () => {
       onsubmit: (e: Event) => {
         e.preventDefault()
         if (!name.value.trim()) return name.focus()
-        const pasted = parseRoomCode(link.value)
+        const pasted = parseInvite(link.value)
         if (link.value && !pasted) return toast('That does not look like an invitation link.')
-        if (pasted) go(pasted, false)
-        else if (code) go(code, false)
-        else go(newRoomCode(), true)
+        if (pasted) go(pasted.code, pasted.relay, false)
+        else if (invited) go(invited.code, invited.relay, false)
+        else go(newRoomCode(), null, true)
       }
     },
     h('label', {htmlFor: 'name'}, 'Your name'),
@@ -117,13 +166,14 @@ const home = () => {
       shot.supported
         ? form
         : h('p', {className: 'warn'}, `${APP_NAME} cannot run in this browser, because it has no way to take pictures. Please open the link on a computer in Chrome, Edge or Firefox.`),
+      shot.supported && !code && connectionHelp(),
       footer()
     )
   )
   if (shot.supported) name.focus()
 }
 
-const play = async (code: string, name: string, creating: boolean) => {
+const play = async (code: string, relay: Relay | null, name: string, creating: boolean) => {
   app.replaceChildren(h('main', {className: 'home'}, sign(APP_NAME), h('p', {}, 'Joining the room…')))
   let laidOut = false
   let scheduled = false
@@ -135,7 +185,7 @@ const play = async (code: string, name: string, creating: boolean) => {
       if (laidOut) render()
     })
   }
-  const net = new Net(code, changed, toast)
+  const net = new Net(code, relay, changed, toast)
   await net.init()
   const store = `room:${code}`
   type Saved = {game?: G.Game; finds?: G.Finds; votes?: G.Votes; ideas?: Ideas}
