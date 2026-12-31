@@ -8,6 +8,7 @@ import {build, preview} from 'vite'
 import {WebSocketServer} from 'ws'
 import {relayTest} from './relay.mjs'
 import {voiceTest} from './voice.mjs'
+import {wrapupTest} from './wrapup.mjs'
 
 // Minimal Nostr relay: enough to introduce the browsers to each other.
 const subs = new Map()
@@ -126,6 +127,10 @@ const shoot = async (p, i) => {
 try {
   if (process.env.ONLY === 'voice') {
     await voiceTest(player, base, snap)
+    throw 'done'
+  }
+  if (process.env.ONLY === 'wrapup') {
+    await wrapupTest(player, base, snap, shoot)
     throw 'done'
   }
   if (process.env.ONLY === 'relay') {
@@ -305,6 +310,7 @@ try {
   console.log('ok  room without its creator')
   await voiceTest(player, base, snap)
   await relayTest(player, base, snap)
+  await wrapupTest(player, base, snap, shoot)
   console.log('ALL PASSED')
 } catch (e) {
   if (e !== 'done') {

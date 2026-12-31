@@ -12,12 +12,13 @@ talk directly to each other.
 
 1. Create a room and send your friends the invitation link. Anyone with the link can join.
 2. Everyone can suggest their own words and vote on them. The host edits the list, can take over the
-   favourites, sets the length of the round and starts it.
+   favourites, sets the length of the round and starts it. Switching off place search makes it harder.
 3. Click a blue line on the map, search for a place or try a random spot. A click near a line drops
    you on it. Walk around, then click a prompt to take a picture. The first time, the browser asks
    to share **this tab** (Chrome, Edge) or something else (Firefox and relatives: pick the entry that starts with **👉 SHARE THIS**). A test
    picture checks the choice at once, and you can choose again if it was wrong.
-4. When time is up, everyone votes. A picture needs more than half the votes to stay.
+4. When time is up, everyone votes. If all players have found everything, the round ends ten seconds
+   later, unless someone removes a picture. A picture needs more than half the votes to stay.
 5. Each picture that stays is worth one point, or two if the host gives an extra point.
 
 **Voice chat:** click *Join voice chat* to talk in the lobby, while voting and at the scores. Only

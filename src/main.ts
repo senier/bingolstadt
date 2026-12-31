@@ -286,6 +286,7 @@ const play = async (code: string, relay: Relay | null, name: string, creating: b
     net.update(g => ({
       ...g,
       endsAt: g.endsAt - (net.now() - Date.now()), // translate to our clock
+      wrapUp: null, // starts again if everyone is still done
       host: net.me
     }))
 
@@ -358,7 +359,8 @@ const play = async (code: string, relay: Relay | null, name: string, creating: b
     if (g.phase === 'play') {
       const mine = finds.round === g.round ? finds.items : {}
       sideView(deps, () => [
-        h('div', {className: 'timer', id: 'timer'}, G.clock(g.endsAt - net.now())),
+        h('div', {className: 'timer', id: 'timer'}, G.clock(G.deadline(g) - net.now())),
+        g.wrapUp != null && h('p', {className: 'ok', role: 'status'}, 'Everyone has found everything! The round is about to end. To keep playing, remove one of your pictures.'),
         h(
           'ol',
           {className: 'prompts'},
@@ -397,7 +399,7 @@ const play = async (code: string, relay: Relay | null, name: string, creating: b
   const renderLobby = (g: G.Game) => {
     const host = isHost()
     const setPrompts = (f: (p: string[]) => string[]) => attempt(() => net.update(s => ({...s, prompts: f(s.prompts)})))
-    boardView([g.phase, host, g.prompts, g.minutes, g.round], () => [
+    boardView([g.phase, host, g.prompts, g.minutes, g.round, g.noSearch], () => [
       h('h2', {}, `Round ${g.round}`),
       h('p', {}, host ? 'Change the list however you like, then start.' : 'The host is choosing what to look for.'),
       h(
@@ -419,9 +421,10 @@ const play = async (code: string, relay: Relay | null, name: string, creating: b
           {className: 'row'},
           h('button', {disabled: g.prompts.length >= MAX_PROMPTS, onclick: () => setPrompts(a => [...a, ...pickPrompts(1, a)])}, 'Add a prompt'),
           h('button', {onclick: () => setPrompts(a => pickPrompts(a.length, a))}, 'Shuffle all'),
-          h('label', {}, 'Minutes ', h('input', {type: 'number', min: 1, max: 60, value: String(g.minutes), onchange: (e: Event) => { const v = Math.round(Number((e.target as HTMLInputElement).value)); void attempt(() => net.update(s => ({...s, minutes: Math.min(60, Math.max(1, v || DEFAULT_MINUTES))}))) }}))
+          h('label', {}, 'Minutes ', h('input', {type: 'number', min: 1, max: 60, value: String(g.minutes), onchange: (e: Event) => { const v = Math.round(Number((e.target as HTMLInputElement).value)); void attempt(() => net.update(s => ({...s, minutes: Math.min(60, Math.max(1, v || DEFAULT_MINUTES))}))) }})),
+          h('label', {title: 'Lets players jump to a city, street or place by name'}, h('input', {type: 'checkbox', checked: !g.noSearch, onchange: (e: Event) => { const noSearch = !(e.target as HTMLInputElement).checked; void attempt(() => net.update(s => ({...s, noSearch}))) }}), ' Allow place search')
         ),
-      host ? h('button', {className: 'primary', onclick: () => attempt(() => net.update(s => G.start(s, Date.now())))}, 'Start the round') : h('p', {}, `The round will last ${g.minutes} minutes.`)
+      host ? h('button', {className: 'primary', onclick: () => attempt(() => net.update(s => G.start(s, Date.now())))}, 'Start the round') : h('p', {}, `The round will last ${g.minutes} minutes. Place search is ${g.noSearch ? 'off' : 'on'}.`)
     ])
   }
 
@@ -584,9 +587,9 @@ const play = async (code: string, relay: Relay | null, name: string, creating: b
     else if (g.phase === 'score') renderScore(g)
     else {
       const query = h('input', {type: 'search', placeholder: 'City, street or place', 'aria-label': 'Find a place'})
-      barView([explorer.inStreetView], () => [
+      barView([explorer.inStreetView, g.noSearch], () => [
         explorer.inStreetView && h('button', {onclick: () => explorer.showMap()}, 'Back to the map'),
-        h('form', {onsubmit: (e: Event) => { e.preventDefault(); void attempt(async () => { if (query.value.trim() && !(await explorer.search(query.value.trim()))) toast('No such place found.') }) }}, query, h('button', {}, 'Go')),
+        !g.noSearch && h('form', {onsubmit: (e: Event) => { e.preventDefault(); void attempt(async () => { if (query.value.trim() && !(await explorer.search(query.value.trim()))) toast('No such place found.') }) }}, query, h('button', {}, 'Go')),
         h('button', {onclick: () => attempt(() => explorer.random())}, 'Random spot'),
         h('span', {}, explorer.inStreetView ? 'Click a prompt to take a picture. No arrows to walk? Go back and click a street nearby.' : 'Street View is available on the blue lines.')
       ])
@@ -594,11 +597,30 @@ const play = async (code: string, relay: Relay | null, name: string, creating: b
   }
 
   let ending = -1
+  let wrapping = false
+  /** When each player was last here. Whoever just reloads the page still counts as playing. */
+  const lastHere = new Map<string, number>()
+  const checkWrapUp = async (g: G.Game) => {
+    const now = Date.now()
+    for (const id of net.onlineIds()) lastHere.set(id, now)
+    const playing = [...lastHere].filter(([, at]) => now - at < 30_000).map(([id]) => id)
+    const done = G.allFound(g, net.finds, playing)
+    if (wrapping || G.withWrapUp(g, done, now) === g) return
+    wrapping = true
+    try {
+      await net.update(s => (s.round === g.round ? G.withWrapUp(s, done, now) : s))
+    } catch (e) {
+      console.warn(e) // tried again at the next tick
+    } finally {
+      wrapping = false
+    }
+  }
   setInterval(() => {
     const g = net.game
     if (!g) return changed()
     if (g.phase !== 'play') return
-    const left = g.endsAt - net.now()
+    if (isHost()) void checkWrapUp(g)
+    const left = G.deadline(g) - net.now()
     const timer = document.getElementById('timer')
     if (timer) {
       timer.textContent = G.clock(left)

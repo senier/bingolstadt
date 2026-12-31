@@ -24,6 +24,10 @@ export type Game = {
   minutes: number
   /** Epoch milliseconds on the host's clock. */
   endsAt: number
+  /** Earlier end, set while everyone has found everything. Host's clock, like `endsAt`. */
+  wrapUp?: number | null
+  /** Searching for places by name is switched off. */
+  noSearch?: boolean
   captures: Capture[]
   index: number
   rulings: Record<string, Ruling>
@@ -53,10 +57,28 @@ export const start = (g: Game, now: number): Game => ({
   ...g,
   phase: 'play',
   endsAt: now + g.minutes * 60_000,
+  wrapUp: null,
   captures: [],
   index: 0,
   rulings: {}
 })
+
+export const WRAP_UP_MS = 10_000
+
+export const deadline = (g: Game) => Math.min(g.endsAt, g.wrapUp ?? Infinity)
+
+export const allFound = (g: Game, finds: ReadonlyMap<string, Finds>, players: readonly string[]) =>
+  players.length > 0 &&
+  players.every(id => {
+    const f = finds.get(id)
+    return f?.round === g.round && g.prompts.every((_, i) => f.items[i])
+  })
+
+/** Start the final countdown when everyone is done, and call it off when something is missing again. */
+export const withWrapUp = (g: Game, done: boolean, now: number): Game => {
+  if (g.phase !== 'play' || done === (g.wrapUp != null)) return g
+  return {...g, wrapUp: done ? now + WRAP_UP_MS : null}
+}
 
 /** Freeze everyone's finds into an ordered review list, or return to the lobby if there are none. */
 export const toReview = (

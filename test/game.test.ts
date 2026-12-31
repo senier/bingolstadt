@@ -20,6 +20,26 @@ describe('rounds', () => {
   })
 })
 
+describe('early end', () => {
+  const g = base()
+  const all = (id: string): [string, G.Finds] => [id, {round: 1, items: {0: {id: id + 0, at: 1}, 1: {id: id + 1, at: 2}}}]
+  it('needs every player to have found everything in this round', () => {
+    expect(G.allFound(g, new Map([all('a'), all('b')]), ['a', 'b'])).toBe(true)
+    expect(G.allFound(g, new Map([all('a')]), ['a', 'b'])).toBe(false)
+    expect(G.allFound(g, finds(), ['a', 'b'])).toBe(false)
+    expect(G.allFound({...g, round: 2}, new Map([all('a')]), ['a'])).toBe(false)
+    expect(G.allFound(g, new Map(), [])).toBe(false)
+  })
+  it('counts down ten seconds, once, and goes back to the normal end if something is missing', () => {
+    const w = G.withWrapUp(g, true, 5000)
+    expect(G.deadline(w)).toBe(15_000)
+    expect(G.withWrapUp(w, true, 9000)).toBe(w)
+    expect(G.deadline(G.withWrapUp(w, false, 9000))).toBe(601_000)
+  })
+  it('never makes the round longer', () => expect(G.deadline(G.withWrapUp(g, true, 598_000))).toBe(601_000))
+  it('does not carry over to the next round', () => expect(G.deadline(G.start(G.withWrapUp(g, true, 5000), 1000))).toBe(601_000))
+})
+
 describe('votes', () => {
   const votes = (...v: G.Vote[]) => new Map(v.map((x, i) => [String(i), {round: 1, items: {c: x}}]))
   it('needs more than half to survive', () => {
